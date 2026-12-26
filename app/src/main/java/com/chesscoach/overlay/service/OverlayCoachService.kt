@@ -133,6 +133,7 @@ class OverlayCoachService : Service() {
         btnRevealMove = overlayView.findViewById(R.id.btnRevealMove)
         btnCalibrate = overlayView.findViewById(R.id.btnCalibrate)
 
+        val panelHeader = overlayView.findViewById<LinearLayout>(R.id.panelHeader)
         val btnCollapse = overlayView.findViewById<TextView>(R.id.btnCollapse)
         val btnScan = overlayView.findViewById<Button>(R.id.btnScan)
         val btnStop = overlayView.findViewById<Button>(R.id.btnStopOverlay)
@@ -141,16 +142,16 @@ class OverlayCoachService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = 24
-            y = screenHeight / 4
+            y = (screenHeight / 4).coerceAtLeast(dpToPx(64))
         }
 
         bubbleIcon.setOnTouchListener(BubbleTouchListener())
+        panelHeader.setOnTouchListener(PanelDragListener())
         btnCollapse.setOnClickListener { setExpanded(false) }
         btnScan.setOnClickListener { triggerScreenScan() }
         btnCalibrate.setOnClickListener { toggleCalibrationGrid() }
@@ -160,10 +161,40 @@ class OverlayCoachService : Service() {
         windowManager.addView(overlayView, overlayParams)
     }
 
+    private var lastBubbleX = 24
+    private var lastBubbleY = 300
+
+    private fun dpToPx(dp: Int): Int = (dp * resources.displayMetrics.density).toInt()
+
     private fun setExpanded(expand: Boolean) {
+        if (expand && !isExpanded) {
+            lastBubbleX = overlayParams.x
+            lastBubbleY = overlayParams.y
+        }
         isExpanded = expand
         bubbleIcon.visibility = if (expand) View.GONE else View.VISIBLE
         coachPanel.visibility = if (expand) View.VISIBLE else View.GONE
+
+        val margin = dpToPx(12)
+        val topSafe = dpToPx(48)
+        val bottomSafe = dpToPx(56)
+
+        if (expand) {
+            // Measure panel so we can clamp it strictly inside the visible screen
+            val widthSpec = View.MeasureSpec.makeMeasureSpec(dpToPx(290), View.MeasureSpec.EXACTLY)
+            val heightSpec = View.MeasureSpec.makeMeasureSpec(screenHeight, View.MeasureSpec.AT_MOST)
+            coachPanel.measure(widthSpec, heightSpec)
+            val panelW = coachPanel.measuredWidth.coerceAtLeast(dpToPx(290))
+            val panelH = coachPanel.measuredHeight.coerceAtLeast(dpToPx(200))
+
+            overlayParams.x = overlayParams.x.coerceIn(margin, (screenWidth - panelW - margin).coerceAtLeast(margin))
+            overlayParams.y = overlayParams.y.coerceIn(topSafe, (screenHeight - panelH - bottomSafe).coerceAtLeast(topSafe))
+        } else {
+            val bubbleSize = bubbleIcon.width.takeIf { it > 0 } ?: dpToPx(56)
+            overlayParams.x = lastBubbleX.coerceIn(margin, (screenWidth - bubbleSize - margin).coerceAtLeast(margin))
+            overlayParams.y = lastBubbleY.coerceIn(topSafe, (screenHeight - bubbleSize - bottomSafe).coerceAtLeast(topSafe))
+        }
+
         windowManager.updateViewLayout(overlayView, overlayParams)
     }
 
@@ -313,6 +344,11 @@ class OverlayCoachService : Service() {
         private var initialTouchY = 0f
 
         override fun onTouch(v: View, event: MotionEvent): Boolean {
+            val margin = dpToPx(8)
+            val topSafe = dpToPx(36)
+            val bottomSafe = dpToPx(56)
+            val size = bubbleIcon.width.takeIf { it > 0 } ?: dpToPx(56)
+
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     initialX = overlayParams.x
@@ -322,8 +358,10 @@ class OverlayCoachService : Service() {
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    overlayParams.x = (initialX + (event.rawX - initialTouchX)).toInt()
-                    overlayParams.y = (initialY + (event.rawY - initialTouchY)).toInt()
+                    val maxX = (screenWidth - size - margin).coerceAtLeast(margin)
+                    val maxY = (screenHeight - size - bottomSafe).coerceAtLeast(topSafe)
+                    overlayParams.x = (initialX + (event.rawX - initialTouchX)).toInt().coerceIn(margin, maxX)
+                    overlayParams.y = (initialY + (event.rawY - initialTouchY)).toInt().coerceIn(topSafe, maxY)
                     windowManager.updateViewLayout(overlayView, overlayParams)
                     return true
                 }
@@ -333,15 +371,49 @@ class OverlayCoachService : Service() {
                     if (movedX < 12f && movedY < 12f) {
                         setExpanded(true)
                     } else {
-                        // Snap bubble to nearest screen edge
-                        val targetX = if (overlayParams.x + bubbleIcon.width / 2 < screenWidth / 2) {
-                            16
+                        // Snap bubble to nearest screen edge inside safe bounds
+                        val targetX = if (overlayParams.x + size / 2 < screenWidth / 2) {
+                            margin
                         } else {
-                            screenWidth - bubbleIcon.width - 16
+                            (screenWidth - size - margin).coerceAtLeast(margin)
                         }
                         overlayParams.x = targetX
                         windowManager.updateViewLayout(overlayView, overlayParams)
                     }
+                    return true
+                }
+            }
+            return false
+        }
+    }
+
+    private inner class PanelDragListener : View.OnTouchListener {
+        private var initialX = 0
+        private var initialY = 0
+        private var initialTouchX = 0f
+        private var initialTouchY = 0f
+
+        override fun onTouch(v: View, event: MotionEvent): Boolean {
+            val margin = dpToPx(8)
+            val topSafe = dpToPx(36)
+            val bottomSafe = dpToPx(56)
+            val panelW = coachPanel.width.takeIf { it > 0 } ?: dpToPx(290)
+            val panelH = coachPanel.height.takeIf { it > 0 } ?: dpToPx(200)
+
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    initialX = overlayParams.x
+                    initialY = overlayParams.y
+                    initialTouchX = event.rawX
+                    initialTouchY = event.rawY
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val maxX = (screenWidth - panelW - margin).coerceAtLeast(margin)
+                    val maxY = (screenHeight - panelH - bottomSafe).coerceAtLeast(topSafe)
+                    overlayParams.x = (initialX + (event.rawX - initialTouchX)).toInt().coerceIn(margin, maxX)
+                    overlayParams.y = (initialY + (event.rawY - initialTouchY)).toInt().coerceIn(topSafe, maxY)
+                    windowManager.updateViewLayout(overlayView, overlayParams)
                     return true
                 }
             }
