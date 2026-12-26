@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ChessCoach Overlay</string>
+    <string name="notification_channel_name">Floating Chess Coach</string>
+    <string name="notification_channel_desc">Keeps the chess coaching bubble hovering while you study.</string>
+    <string name="notification_title">ChessCoach is active</string>
+    <string name="notification_text">Tap the floating bubble over your board to scan and learn.</string>
+    <string name="action_stop">Stop</string>
+    <string name="fair_play_notice">Study Mode: designed for bots, puzzles, analysis boards, and game review — not live rated games.</string>
+</resources>

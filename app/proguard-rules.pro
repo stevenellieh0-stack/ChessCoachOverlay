@@ -1,0 +1,1 @@
+# ChessCoach Overlay ProGuard rules
