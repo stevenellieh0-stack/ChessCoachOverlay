@@ -56,6 +56,15 @@
   let preloadedIntro = null;
   let pendingAutoItem = null;
   let introPreloading = false;
+  let quotaCooldownUntil = 0;
+
+  function isQuotaPaused() {
+    return Date.now() < quotaCooldownUntil;
+  }
+
+  function getQuotaWaitSec() {
+    return Math.max(0, Math.ceil((quotaCooldownUntil - Date.now()) / 1000));
+  }
 
   function getApiKey() {
     try { return (localStorage.getItem(KEY_STORAGE) || '').trim(); } catch (_) { return ''; }
@@ -221,6 +230,12 @@
   async function callInteractions(body, signal) {
     const apiKey = getApiKey();
     if (!apiKey) throw new Error('NO_API_KEY');
+    if (isQuotaPaused()) {
+      const err = new Error(`Quota paused ${getQuotaWaitSec()}s to save your key limit. Coach text is still live.`);
+      err.status = 429;
+      err.isCooldown = true;
+      throw err;
+    }
 
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
@@ -251,6 +266,9 @@
           const errJson = await res.json();
           detail = errJson?.error?.message || detail;
         } catch (_) {}
+        if (res.status === 429 || /quota|rate limit|RESOURCE_EXHAUSTED/i.test(detail)) {
+          quotaCooldownUntil = Date.now() + 30000;
+        }
         const err = new Error(friendlyHttpError(res.status, detail));
         err.status = res.status;
         err.rawDetail = detail;
@@ -350,6 +368,7 @@ Live Context:
       } catch (err) {
         lastErr = err;
         if (err?.name === 'AbortError' && signal?.aborted) throw err;
+        if (err?.isCooldown || err?.status === 429) throw err;
         if (i < TEXT_MODELS.length - 1) {
           continue;
         }
@@ -361,7 +380,7 @@ Live Context:
 
   /**
    * Synthesizes realistic, expressive human speech via Gemini 3.8 TTS (returns base64 WAV + mime).
-   * Automatically retries the sibling Gemini 3.8 TTS model on 400/404/429.
+   * Automatically retries the sibling Gemini 3.8 TTS model on 400/404/5xx (skips 429 to save quota).
    */
   async function synthesizeHumanVoice(text, signal) {
     const prefs = getPrefs();
@@ -402,7 +421,7 @@ Live Context:
 
         const audio = extractAudioFromInteraction(json);
         if (!audio) throw new Error('No audio returned by voice model.');
-        if (audioCache.size > 28) {
+        if (audioCache.size >= 48) {
           const firstKey = audioCache.keys().next().value;
           audioCache.delete(firstKey);
         }
@@ -411,7 +430,8 @@ Live Context:
       } catch (err) {
         lastErr = err;
         if (err?.name === 'AbortError') throw err;
-        if (i < models.length - 1 && (err.status === 400 || err.status === 404 || err.status === 429 || err.status >= 500)) {
+        if (err?.isCooldown || err?.status === 429) throw err;
+        if (i < models.length - 1 && (err.status === 400 || err.status === 404 || err.status >= 500)) {
           continue;
         }
         throw err;
@@ -658,6 +678,8 @@ Live Context:
     onSpeakingChange,
     isSpeaking: () => speaking,
     getPhase: () => phase,
+    isQuotaPaused,
+    getQuotaWaitSec,
     getLastError: () => lastError,
     stopAudio,
     generateCoachScript,

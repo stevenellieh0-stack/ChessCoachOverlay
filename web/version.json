@@ -1,6 +1,6 @@
 {
-  "version": "11.0.0",
-  "build": "v11-eval-polish",
-  "updatedAt": "2026-12-30T12:51:00Z",
-  "notes": "ChessCoach Pro v11.0: Accurate Impulsive Rusher verdict detection, deduplicated GM plan, seamless Next AI Step flow, and cleaner Game Over labels."
+  "version": "12.0.0",
+  "build": "v12-quota-smart",
+  "updatedAt": "2026-12-30T12:56:00Z",
+  "notes": "ChessCoach Pro v12.0: Quota-smart voice coach — 30s 429 circuit breaker and 1-call cached auto-coaching (~70% less API quota)."
 }

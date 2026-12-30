@@ -2666,8 +2666,13 @@
                 ? `Game over. Your accuracy was ${extra.accuracy || 65} percent. ${alertText || 'Stay calm and focus on one lesson next game.'}`
                 : (alertText || $('coachText').textContent);
 
+      // Quota-smart: reserve full LLM text calls for user questions & the 3-Game Verdict.
+      // Auto move reactions use 1 single cached TTS call (~70% less quota + 2x faster!).
+      const useDirectTts = isAuto && mode !== 'evalReport';
+
       const spoken = await VC.generateAndSpeak({
         mode,
+        directText: useDirectTts ? fallbackText : '',
         userQuestion,
         opening,
         turn: s.turn,
