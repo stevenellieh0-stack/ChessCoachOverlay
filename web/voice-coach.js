@@ -149,21 +149,22 @@
     const persona = PERSONAS[prefs.persona] || PERSONAS.mentor;
 
     const modeInstructions = {
-      think: 'Explain HOW to think in this exact position step by step: checks, captures, threats, piece activity, and the single best plan right now.',
-      opening: 'Explain the BEST opening move/idea from here, why it beats weaker moves, and the key trap or goal to remember.',
-      explain: 'Explain the last move or coach alert naturally: what just happened, what the opponent wants, and what to do next.',
+      think: 'Act like a strict but supportive Socratic GM coach. Do NOT just tell the student the exact move to play. Ask ONE sharp guiding question about the opponent threat, a weak square, or piece activity so THEY spot the move themselves.',
+      opening: 'Explain the core plan and best opening ideas from this exact position (center, development, king safety, and common trap). Keep the student thinking about WHY.',
+      explain: 'Explain the last move or threat naturally: what changed on the board, what the opponent is aiming for, and the habit to keep in mind next turn.',
+      chat: `Answer the student's exact question naturally and concisely as a GM coach coordinating their training: "${ctx.userQuestion || ''}". Never play the move for them — guide their thinking clearly!`,
       gameOver: 'Give a motivating, sharp 3-sentence post-game coach wrap-up highlighting the biggest lesson for next game.'
     };
     const goal = modeInstructions[ctx.mode] || modeInstructions.think;
 
-    const systemInstruction = `You are a ${persona.promptTone} coaching a student out loud over a live chessboard.
+    const systemInstruction = `You are a ${persona.promptTone} coordinating a live chess training session out loud.
 Rules:
 - Talk like a REAL human coach speaking naturally (contractions, warm pacing, short sentences).
-- Keep it to 2–3 punchy sentences (~35–60 words max) so it's fast and crisp to listen to.
+- Keep it to 2–3 punchy sentences (~30–55 words max) so it's fast and crisp to listen to.
+- Never give away autoplay answers — train the student's mind first by pointing to the right concept or question.
 - Never say symbols like "plus zero point four", "centipawns", "FEN", or markdown formatting (no asterisks, no bullets, no emojis).
-- Say chess moves smoothly in spoken English (for example say "knight to c3" or "take on d5", not "Nc3" spam).
-- You may occasionally use <short pause> once if it makes the delivery sound more natural.
-- Focus on teaching the student HOW to think, not just naming a move.`;
+- Say chess moves smoothly in spoken English when needed (for example "knight to c3", not "Nc3" spam).
+- You may occasionally use <short pause> once if it makes the delivery sound more natural.`;
 
     const prompt = `Task: ${goal}
 

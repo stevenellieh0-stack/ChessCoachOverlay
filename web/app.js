@@ -1698,22 +1698,6 @@
       });
     });
 
-    $('btnHint').addEventListener('click', () => runCoachScan(false));
-    $('btnReveal').addEventListener('click', () => runCoachScan(true));
-    $('btnBestMove').addEventListener('click', async () => {
-      if (tab === 'train' && trainMode === 'puzzles') {
-        const sol = activeMistakeReplay ? activeMistakeReplay.bestUci : PUZZLES[puzzleIdx]?.solution[puzzleStep];
-        const m = E.findMoveByUci(state, sol);
-        if (m) { arrows = [{ from: m.from, to: m.to, color: 'rgba(129, 182, 76, 0.92)' }]; renderArrows(); }
-        return;
-      }
-      const res = await workerCall('analyze', { fen: E.toFen(state), depth: 3, timeBudgetMs: 240 });
-      if (res?.bestMove) {
-        const mv = E.findMoveByUci(state, res.bestMove.uci || E.toUci(res.bestMove));
-        if (mv) commitMove(mv, false, Date.now() - turnStartTs);
-      }
-    });
-
     const syncPills = () => {
       $('btnVisionToggle').classList.toggle('active', settings.vision);
       $('btnThreatToggle').classList.toggle('threat-on', settings.threatArrow);
@@ -1972,16 +1956,27 @@
     $('btnAskOpening').addEventListener('click', () => runVoiceCoach('opening'));
     $('btnAskExplain').addEventListener('click', () => runVoiceCoach('explain'));
 
+    const submitCoachChat = () => {
+      const q = $('coachQuestionInput').value.trim();
+      if (!q) return;
+      $('coachQuestionInput').value = '';
+      runVoiceCoach('chat', '', false, q);
+    };
+    $('btnAskSend').addEventListener('click', submitCoachChat);
+    $('coachQuestionInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') submitCoachChat();
+    });
+
     syncVoiceStatusUi();
   }
 
-  async function runVoiceCoach(mode, alertText = '', silentIfMissing = false) {
+  async function runVoiceCoach(mode, alertText = '', silentIfMissing = false, userQuestion = '') {
     const VC = window.VoiceCoach;
     if (!VC) return;
     if (VC.isSpeaking() && !silentIfMissing) { VC.stopAudio(); return; }
     if (!VC.hasKey()) {
       if (!silentIfMissing) {
-        $('voiceModalFeedback').textContent = 'Connect your free Gemini key once for real human voice coaching!';
+        $('voiceModalFeedback').textContent = 'Connect your free Gemini key once inside the app (never share it in chat!)';
         $('voiceSetupModal').classList.remove('hidden');
       }
       return;
@@ -1996,13 +1991,14 @@
     const opening = E.detectOpening(history.map((h) => h.uci));
 
     if (!silentIfMissing) {
-      setCoachCard('Speaking', 'Coach is thinking...', 'Writing your personalized tip & recording realistic human voice...');
+      setCoachCard('Thinking', 'Coach AI reading the board...', 'Analyzing your exact position, habits, and question...');
     }
 
     try {
       const analysis = latestAnalysis || await workerCall('analyze', { fen: E.toFen(s), depth: 2, timeBudgetMs: 180 });
       const spoken = await VC.coachSpeak({
         mode,
+        userQuestion,
         opening,
         turn: s.turn,
         playerSide: settings.playerSide,
@@ -2020,9 +2016,8 @@
         alertText: alertText || $('coachText').textContent
       });
       if (!silentIfMissing && spoken) {
-        const badgeLbl = mode === 'opening' ? 'Opening Coach' : mode === 'think' ? 'How to Think' : 'Voice Coach';
-        setCoachCard(badgeLbl, opening !== 'Starting Position' ? opening : 'Coach Advice', spoken, 'grade-best');
-        if (analysis?.pv?.length) setShowLineBar(E.toFen(s), analysis.pv);
+        const badgeLbl = mode === 'opening' ? 'Opening Plan' : mode === 'think' ? 'Think First' : mode === 'chat' ? 'Coach Answer' : 'Coach';
+        setCoachCard(badgeLbl, mode === 'chat' ? 'Here\'s how to think:' : (opening !== 'Starting Position' ? opening : 'Coach Advice'), spoken, 'grade-best');
       }
     } catch (err) {
       if (!silentIfMissing) {

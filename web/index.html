@@ -122,15 +122,14 @@
               </div>
             </div>
           </div>
-          <div class="coach-actions" id="coachActions">
-            <button class="btn primary" id="btnHint">💡 Hint</button>
-            <button class="btn gold" id="btnReveal">➜ Arrow</button>
-            <button class="btn" id="btnBestMove">⚡ Best</button>
-          </div>
           <div class="voice-ask-row" id="voiceAskRow">
-            <button class="voice-chip-btn" id="btnAskThink">🎙 How to think</button>
-            <button class="voice-chip-btn" id="btnAskOpening">📖 Best opening</button>
-            <button class="voice-chip-btn" id="btnAskExplain">🔊 Explain move</button>
+            <button class="voice-chip-btn" id="btnAskThink">🧠 Guide me</button>
+            <button class="voice-chip-btn" id="btnAskOpening">📖 Opening plan</button>
+            <button class="voice-chip-btn" id="btnAskExplain">⚠ What changed?</button>
+          </div>
+          <div style="display:flex; gap:6px; margin-top:7px;" id="coachChatRow">
+            <input id="coachQuestionInput" type="text" placeholder="Ask coach why or share your idea..." style="flex:1; background:var(--surface-2); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:8px 10px; font-size:12px;" />
+            <button class="pill-btn emerald" id="btnAskSend" style="padding:0 14px;">Ask</button>
           </div>
         </section>
 
