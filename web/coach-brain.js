@@ -611,7 +611,11 @@
 
     let mentality = 'Calm Strategist';
     let mentalityNote = 'You stay composed under pressure and look for solid plans before moving.';
-    if (fastRatePct >= 45 && totalBlunders >= 3) {
+    const avgSecNum = avgMoveSec === '—' ? 99 : parseFloat(avgMoveSec);
+    if ((fastRatePct >= 50 || avgSecNum < 2.2) && n >= 1) {
+      mentality = 'Impulsive Rusher';
+      mentalityNote = 'Your instinct is quick, but moving too fast costs you free pieces and winning chances. Pause 3 seconds every turn.';
+    } else if (fastRatePct >= 40 && totalBlunders >= 2) {
       mentality = 'Impulsive Rusher';
       mentalityNote = 'Your instinct is quick, but moving too fast costs you free pieces and winning chances. Pause 3 seconds every turn.';
     } else if (wins >= 2 && totalBlunders >= 2) {
@@ -628,13 +632,14 @@
       mentalityNote = 'You stay in the fight and keep looking for shots. Building a calm blunder-check habit will jump your rating fast.';
     }
 
+    const step2 = (topHabit && topHabit.key !== 'rushing')
+      ? `Fix "${topHabit.label}": ${topHabit.advice}`
+      : `Sharpen ${weakest.title}: ${weakest.plan}`;
     const plan = [
-      fastRatePct >= 35
+      fastRatePct >= 35 || avgSecNum < 2.5
         ? 'Pause 3 full seconds before releasing a piece — kill rushed blunders.'
         : 'Scan Checks, Captures & Threats (CCT) after every opponent move.',
-      topHabit
-        ? `Fix "${topHabit.label}": ${topHabit.advice}`
-        : `Sharpen ${weakest.title}: ${weakest.plan}`,
+      step2,
       'Replay your Mistakes Vault and drill 1 guided opening line each day.'
     ];
 

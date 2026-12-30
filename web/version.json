@@ -1,6 +1,6 @@
 {
-  "version": "10.0.0",
-  "build": "v10-playtest-polish",
-  "updatedAt": "2026-12-30T11:57:00Z",
-  "notes": "ChessCoach Pro v10.0: Plain-English Blunder Guard & pawn captures, cleaner Game Over report & next-game preview."
+  "version": "11.0.0",
+  "build": "v11-eval-polish",
+  "updatedAt": "2026-12-30T12:51:00Z",
+  "notes": "ChessCoach Pro v11.0: Accurate Impulsive Rusher verdict detection, deduplicated GM plan, seamless Next AI Step flow, and cleaner Game Over labels."
 }

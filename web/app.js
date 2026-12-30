@@ -1384,8 +1384,9 @@
       ? `<strong>Turning point:</strong> Move ${Math.floor(summary.turningPoint.index / 2) + 1} (${summary.turningPoint.san}) dropped ~${(summary.turningPoint.loss / 100).toFixed(1)} pawns.<br/>`
       : `<strong>Clean game!</strong> No massive blunders detected.<br/>`;
     const nextCfg = evalNextNum ? B.getEvalGameConfig(B.load()) : null;
+    const cleanShort = nextCfg ? nextCfg.short.replace(/\s*\((White|Black)\)\s*/g, '').trim() : '';
     const nextLine = nextCfg
-      ? `<br/><strong>Next:</strong> Game ${nextCfg.gameNum}/3 as ${nextCfg.side === 'b' ? 'Black' : 'White'} (${nextCfg.timerLabel}) — ${nextCfg.short}.`
+      ? `<br/><strong>Next:</strong> Game ${nextCfg.gameNum}/3 as ${nextCfg.side === 'b' ? 'Black' : 'White'} (${nextCfg.timerLabel}) — ${cleanShort}.`
       : '';
     $('gameOverText').innerHTML = `${tpHtml}<strong>Focus:</strong> ${summary.focusHabit}${nextLine}`;
     $('btnReportDrill').classList.toggle('hidden', !summary.turningPoint);
@@ -1609,6 +1610,8 @@
         B.recordMistakeReview(activeMistakeReplay.id, true);
         $('puzzleStatus').textContent = `✅ Mastered! ${activeMistakeReplay.bestSan} fixes it.`;
         setCoachCard('★ Mastered', 'Mistake Fixed!', activeMistakeReplay.reason, 'grade-best');
+        $('btnAiNextStep').textContent = 'Continue with Coach →';
+        $('btnAiNextStep').classList.remove('hidden');
         activeMistakeReplay = null;
         renderBoard();
       } else {
@@ -1638,6 +1641,8 @@
         $('puzzleStreakBadge').textContent = `Streak: ${puzzleStreak} 🔥`;
         $('puzzleStatus').textContent = '✅ Solved! ' + p.explanation;
         setCoachCard('★ Solved', 'Nice tactic!', p.explanation, 'grade-best');
+        $('btnAiNextStep').textContent = 'Continue with Coach →';
+        $('btnAiNextStep').classList.remove('hidden');
         savePersisted();
         renderBoard();
       } else {
@@ -1713,7 +1718,9 @@
       playSound('win');
       $('openingStepLabel').textContent = 'Complete!';
       $('openingCoachNote').textContent = `✅ You mastered the ${activeOpening.name} core setup!`;
-      setCoachCard('★ Mastered', activeOpening.name, 'Great opening discipline! Try another line below.', 'grade-best');
+      setCoachCard('★ Mastered', activeOpening.name, 'Great opening discipline! Ready for your next step.', 'grade-best');
+      $('btnAiNextStep').textContent = 'Continue with Coach →';
+      $('btnAiNextStep').classList.remove('hidden');
       renderOpeningsList();
       arrows = [];
       renderBoard();
