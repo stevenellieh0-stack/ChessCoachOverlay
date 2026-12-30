@@ -1,6 +1,6 @@
 {
-  "version": "7.0.0",
-  "build": "v7-intro-autovoice",
-  "updatedAt": "2026-12-30T11:05:00Z",
-  "notes": "ChessCoach Pro v7.0: Cinematic opening intro animation with background Gemini voice preload and instant auto-speak on tap."
+  "version": "7.1.0",
+  "build": "v71-always-voice",
+  "updatedAt": "2026-12-30T11:15:00Z",
+  "notes": "ChessCoach Pro v7.1: Guaranteed auto-speak via 1-call Gemini 3.8 TTS preload and automatic direct-TTS fallback whenever text generation fails or times out."
 }

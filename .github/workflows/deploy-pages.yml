@@ -34,13 +34,13 @@ jobs:
           MSG="$(git log -1 --pretty=%s | sed 's/"/\\"/g')"
           cat > web/version.json <<EOF
           {
-            "version": "7.0.${GITHUB_RUN_NUMBER}",
+            "version": "7.1.${GITHUB_RUN_NUMBER}",
             "build": "${SHORT_SHA}",
             "updatedAt": "${NOW}",
             "notes": "${MSG}"
           }
           EOF
-          sed -i "s/__BUILD_VERSION__/7.0.${GITHUB_RUN_NUMBER}-${SHORT_SHA}/g" web/sw.js
+          sed -i "s/__BUILD_VERSION__/7.1.${GITHUB_RUN_NUMBER}-${SHORT_SHA}/g" web/sw.js
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

@@ -348,8 +348,8 @@ Live Context:
         return text.replace(/[*_`#]/g, '').trim();
       } catch (err) {
         lastErr = err;
-        if (err?.name === 'AbortError') throw err;
-        if (i < TEXT_MODELS.length - 1 && (err.status === 400 || err.status === 404 || err.status === 429 || err.status >= 500)) {
+        if (err?.name === 'AbortError' && signal?.aborted) throw err;
+        if (i < TEXT_MODELS.length - 1) {
           continue;
         }
         throw err;
@@ -503,6 +503,8 @@ Live Context:
   /**
    * Generates text script first, calls onScriptReady(cleanText) immediately so UI stays snappy,
    * then synthesizes and plays realistic human audio right behind it.
+   * If text generation fails or times out, automatically speaks ctx.fallbackText directly via
+   * Gemini 3.8 TTS so the coach NEVER stays silent.
    */
   async function generateAndSpeak(ctx, onScriptReady) {
     stopAudio(true);
@@ -513,7 +515,22 @@ Live Context:
     emitState(false, 'thinking');
 
     try {
-      const script = await generateCoachScript(ctx, abort.signal);
+      let script = '';
+      if (ctx.directText) {
+        script = sanitizeForSpeech(ctx.directText);
+      } else {
+        try {
+          script = await generateCoachScript(ctx, abort.signal);
+        } catch (textErr) {
+          if (textErr?.name === 'AbortError' && abort.signal.aborted) return '';
+          if (ctx.fallbackText) {
+            script = sanitizeForSpeech(ctx.fallbackText);
+            lastError = `Text LLM fallback: ${textErr.message}`;
+          } else {
+            throw textErr;
+          }
+        }
+      }
       if (reqId !== activeReqId) return '';
       const cleanDisplay = script.replace(/<[^>]+>/g, '').trim();
       if (typeof onScriptReady === 'function') {
@@ -549,17 +566,20 @@ Live Context:
   }
 
   /**
-   * Pre-generates the opening welcome script + realistic WAV audio in the background
-   * during the intro animation so playback begins instantaneously on tap.
+   * Pre-generates a crisp, natural intro directly via Gemini 3.8 TTS (1 single fast call!)
+   * so playback begins instantaneously the millisecond the user taps the intro screen.
    */
   async function preloadIntro(ctx) {
     if (!hasKey() || introPreloading || preloadedIntro) return preloadedIntro;
     introPreloading = true;
     try {
-      const script = await generateCoachScript(ctx);
-      const displayText = script.replace(/<[^>]+>/g, '').trim();
-      const payload = await synthesizeHumanVoice(script);
-      preloadedIntro = { script, displayText, payload, ts: Date.now() };
+      const persona = getPersona();
+      const rawScript = ctx?.directText || (ctx?.evalGameNum
+        ? `Hey, I'm ${persona.name}. <short pause> Welcome to evaluation game ${ctx.evalGameNum} of three. I picked your side and a ten-minute clock so you can play calm and show me your real game. Make your first move whenever you're ready.`
+        : `Hey, I'm ${persona.name}. <short pause> Take a breath, stay focused, and let's play smart chess together.`);
+      const displayText = rawScript.replace(/<[^>]+>/g, '').trim();
+      const payload = await synthesizeHumanVoice(rawScript);
+      preloadedIntro = { script: rawScript, displayText, payload, ts: Date.now() };
       return preloadedIntro;
     } catch (err) {
       lastError = err?.message || null;

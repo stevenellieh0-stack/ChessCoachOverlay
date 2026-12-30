@@ -261,6 +261,15 @@
         localStorage.setItem(V5_MIGRATE_KEY, '1');
         savePersisted();
       }
+      // One-time v7.1 migration: guarantee autoSpeak is ON without touching user's API key
+      if (!localStorage.getItem('chesscoach_v71_autovoice')) {
+        const VC = window.VoiceCoach;
+        if (VC) {
+          const curPrefs = VC.getPrefs();
+          if (curPrefs.autoSpeak === false) VC.savePrefs({ ...curPrefs, autoSpeak: true });
+        }
+        localStorage.setItem('chesscoach_v71_autovoice', '1');
+      }
     } catch (_) {}
   }
 
@@ -2405,17 +2414,33 @@
     }
 
     try {
-      const analysis = latestAnalysis || await workerCall('analyze', { fen: E.toFen(s), depth: 2, timeBudgetMs: 180 });
+      const skipAnalyze = mode === 'welcome' || mode === 'gameOver' || mode === 'evalReport';
+      const analysis = skipAnalyze ? null : (latestAnalysis || await workerCall('analyze', { fen: E.toFen(s), depth: 2, timeBudgetMs: 180 }));
       if (epoch !== gameEpoch && mode !== 'evalReport' && mode !== 'gameOver') return;
 
+      const personaName = getCoachName();
       const badgeLbl = mode === 'opening' ? 'Opening Plan'
         : mode === 'think' ? 'Think First'
-          : mode === 'chat' ? getCoachName()
-            : mode === 'welcome' ? getCoachName()
+          : mode === 'chat' ? personaName
+            : mode === 'welcome' ? personaName
               : mode === 'opponentMove' ? 'Read the Board'
                 : mode === 'evalReport' ? 'Verdict'
                   : mode === 'gameOver' ? 'Wrap-Up'
-                    : getCoachName();
+                    : personaName;
+
+      const fallbackText = mode === 'welcome'
+        ? (extra.evalGameNum
+          ? `Hey, I'm ${personaName}. Welcome to evaluation game ${extra.evalGameNum} of three. Take a breath, play calm, and show me your real game.`
+          : `Hey, I'm ${personaName}. Stay calm, watch the center, and play smart chess.`)
+        : mode === 'moveComment'
+          ? (alertText || `${extra.lastMoveSan || 'Nice move'}. Take a calm second to scan checks and threats.`)
+          : mode === 'opponentMove'
+            ? `Opponent played ${extra.lastMoveSan || ''}. Take a moment to ask what they're attacking before you move.`
+            : mode === 'evalReport'
+              ? `Evaluation complete. You played like a ${extra.mentality || 'focused player'}, around rating ${extra.elo || 900} with ${extra.accuracy || 65} percent accuracy. ${extra.planText || ''}`
+              : mode === 'gameOver'
+                ? `Game over. Your accuracy was ${extra.accuracy || 65} percent. ${alertText || 'Stay calm and focus on one lesson next game.'}`
+                : (alertText || $('coachText').textContent);
 
       const spoken = await VC.generateAndSpeak({
         mode,
@@ -2435,13 +2460,14 @@
         weakestSkill: weakest.title,
         topHabit: habit ? `${habit.label} (${habit.count}x)` : 'none yet',
         alertText: alertText || $('coachText').textContent,
+        fallbackText,
         ...extra
       }, (readyText) => {
         if (epoch !== gameEpoch && mode !== 'evalReport' && mode !== 'gameOver') return;
         const heading = mode === 'chat' ? "Here's how to think:"
           : mode === 'welcome' ? (extra.evalGameNum ? `Eval Game ${extra.evalGameNum}/3` : `Let's play smart`)
             : mode === 'opponentMove' ? `Opponent played ${extra.lastMoveSan || ''}`
-              : mode === 'moveComment' ? (extra.lastMoveSan || getCoachName())
+              : mode === 'moveComment' ? (extra.lastMoveSan || personaName)
                 : mode === 'evalReport' ? (extra.mentality || 'Your Verdict')
                   : (opening !== 'Starting Position' ? opening : 'Coach Advice');
         const cls = (extra.moveQuality === 'blunder' || extra.moveQuality === 'mistake') ? 'grade-mistake' : 'grade-best';
@@ -2477,19 +2503,17 @@
     const bootProfile = B.load();
     const session = B.pickNextSession(bootProfile, '');
     const personaName = getCoachName();
+    const directWelcome = session.evalGameNum
+      ? `Hey, I'm ${personaName}. Welcome to evaluation game ${session.evalGameNum} of three. I picked your side and a ten-minute clock so you can play calm and show me your real game. Make your first move whenever you're ready.`
+      : `Hey, I'm ${personaName}. Take a breath, stay focused, and let's play smart chess together.`;
 
     if (VC?.hasKey() && VC.getPrefs().autoSpeak) {
-      if (tagline) tagline.textContent = `${personaName} is preparing your session...`;
+      if (tagline) tagline.textContent = `${personaName} is warming up his voice...`;
       if (pill) pill.textContent = `Tap anywhere to start with ${personaName}`;
       VC.preloadIntro({
         mode: 'welcome',
         evalGameNum: session.evalGameNum || 0,
-        evalTheme: session.voiceGoal || '',
-        opening: 'Starting Position',
-        turn: 'w',
-        playerSide: session.side || 'w',
-        elo: bootProfile.elo || 900,
-        weakestSkill: B.getWeakestArea(bootProfile).title
+        directText: directWelcome
       }).then((item) => {
         if (item && !splash.classList.contains('leaving') && !splash.classList.contains('hidden')) {
           if (tagline) tagline.textContent = `${personaName} is ready to speak`;
@@ -2509,16 +2533,16 @@
       splash.classList.add('leaving');
       setTimeout(() => splash.classList.add('hidden'), 430);
 
-      // Immediately speak preloaded intro or fire live welcome call!
+      // Immediately speak preloaded intro or fire fast direct-TTS welcome!
       if (VC?.hasKey() && VC.getPrefs().autoSpeak) {
         const pre = VC.consumePreloadedIntro();
         if (pre) {
           setCoachCard(personaName, session.evalGameNum ? `Eval Game ${session.evalGameNum}/3` : 'Welcome Back', pre.displayText, 'grade-best');
           VC.playPreloaded(pre).catch(() => {});
         } else {
-          runVoiceCoach('welcome', '', true, '', {
-            evalGameNum: session.evalGameNum || 0,
-            evalTheme: session.voiceGoal || ''
+          setCoachCard(personaName, session.evalGameNum ? `Eval Game ${session.evalGameNum}/3` : 'Welcome Back', directWelcome, 'grade-best');
+          VC.speakText(directWelcome).catch((err) => {
+            setCoachCard('Voice Error', 'Could not play voice', err.message, 'grade-inacc', true);
           });
         }
       }
