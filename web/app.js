@@ -347,22 +347,24 @@
       arriveSq = m.to;
       arrows = [{ from: m.from, to: m.to, color: step === 0 ? 'rgba(129, 182, 76, 0.92)' : 'rgba(247, 198, 49, 0.8)' }];
       playSound('move');
-      $('showLinePreview').textContent = `Line step ${step + 1}: ${san}`;
+      $('showLinePreview').textContent = `Step ${step + 1}: ${humanizeChessText(san)}`;
       renderBoard();
       step++;
     };
     advance();
-    showLineTimer = setInterval(advance, 850);
+    showLineTimer = setInterval(advance, 950);
   }
 
-  function setShowLineBar(fen, uciLine) {
+  function setShowLineBar(fen, uciLine, modeLabel = 'See Why') {
     const bar = $('showLineBar');
     if (!uciLine || !uciLine.length) {
       bar.classList.add('hidden');
       $('btnShowLine').onclick = null;
       return;
     }
-    const sanLine = E.pvToSanLine(E.parseFen(fen), uciLine.slice(0, 4)).join(' ');
+    const sanLine = E.pvToSanLine(E.parseFen(fen), uciLine.slice(0, 3)).map((s) => humanizeChessText(s)).join(' → ');
+    const btn = $('btnShowLine');
+    if (btn) btn.textContent = `▶ ${modeLabel}`;
     $('showLinePreview').textContent = sanLine;
     bar.classList.remove('hidden');
     $('btnShowLine').onclick = () => playShowLine(fen, uciLine);
@@ -810,7 +812,32 @@
       })
       .replace(/\b([a-h])x([a-h][1-8])([+#]?)\b/g, (_, file, sq) => {
         return `${file}-pawn takes ${sq}`;
-      });
+      })
+      .replace(/\s*\+\s*$/g, ' (check)')
+      .replace(/\s*#\s*$/g, ' (checkmate)');
+  }
+
+  // Turn engine analysis into a crystal-clear, beginner-friendly "Better move + WHY" lesson
+  function buildBestMoveLesson(beforeRes, playedUci) {
+    if (!beforeRes || !beforeRes.bestMove || !beforeRes.tip) return null;
+    const bestUci = E.toUci(beforeRes.bestMove);
+    if (bestUci && playedUci && bestUci === playedUci) return null;
+    const bestSan = beforeRes.tip.san || '';
+    const bestPlain = humanizeChessText(bestSan);
+    if (!bestPlain) return null;
+
+    let why = String(beforeRes.tip.hint || '')
+      .replace(/\[.*?\]/g, '')
+      .replace(/Black\/White/g, 'your opponent')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (why) {
+      why = why.charAt(0).toLowerCase() + why.slice(1);
+    }
+    const sentence = why
+      ? `Better was ${bestPlain} — ${why}`
+      : `Better was ${bestPlain}.`;
+    return { bestSan, bestPlain, why, sentence, pv: beforeRes.pv || [bestUci] };
   }
 
   // Catch classic beginner opening mistakes even before the opponent punishes them
@@ -1176,6 +1203,7 @@
         if (evalSeq === playerEvalSeq) {
           latestAnalysis = res.after;
           const principle = detectOpeningPrincipleMistake(beforeState, move, san, history.slice(0, -1));
+          const bestLesson = buildBestMoveLesson(res.before, uci);
           const paceNote = rushed && res.grade.loss >= 100
             ? ` (You moved in ${(moveTimeMs / 1000).toFixed(1)}s — take a breath next turn!)` : '';
           const humanConsequence = humanizeChessText(consequenceText);
@@ -1191,38 +1219,44 @@
             cardTitle = principle.title;
             cardCls = principle.cls;
             cardAlert = principle.severe;
-            text = principle.text + paceNote;
+            const betterNote = bestLesson ? ` ${bestLesson.sentence}` : '';
+            text = principle.text + betterNote + paceNote;
           } else if (res.grade.loss <= 55) {
             text = isBook
               ? ((openingName && openingName !== 'Middlegame / Custom' && openingName !== 'Starting Position')
-                ? `Solid opening move in the ${openingName}.`
+                ? `Solid opening move in the ${openingName}. Keep developing knights and bishops toward the center!`
                 : `Strong start — fighting for the middle of the board!`)
               : rushed ? `${humanizeChessText(san)} looks fine — just pause a second before moving so fast.` : `${humanizeChessText(san)} keeps you in a good spot.`;
           } else {
-            text = `${humanConsequence}${paceNote}`;
+            const betterNote = bestLesson ? ` ${bestLesson.sentence}` : '';
+            text = `${humanConsequence}${betterNote}${paceNote}`;
           }
 
           if (cardAlert) playSound('blunder');
           if (res.grade.cls === 'grade-brilliant') playSound('brilliant');
           setCoachCard(cardBadge, cardTitle, text, cardCls, cardAlert);
 
-          if (res.consequence?.replyLine?.length && res.grade.loss >= 60) {
-            setShowLineBar(afterFen, res.consequence.replyLine);
-          } else if (res.before?.pv?.length && res.grade.loss >= 80) {
-            setShowLineBar(beforeFen, res.before.pv);
+          // Always give beginners a 1-tap animated green arrow showing the BETTER move on any mistake or principle slip
+          if (bestLesson && bestLesson.pv?.length && (res.grade.loss >= 55 || principle)) {
+            setShowLineBar(beforeFen, bestLesson.pv, 'Better Move');
+          } else if (res.consequence?.replyLine?.length && res.grade.loss >= 60) {
+            setShowLineBar(afterFen, res.consequence.replyLine, 'See Why');
           } else {
             setShowLineBar('', []);
+          }
+
+          const isGreat = res.grade.cls === 'grade-brilliant' || res.grade.cls === 'grade-great';
+          if (cardAlert || !!principle || isGreat) {
+            playerCommentUrgent = true;
           }
 
           // Smart Silence: only speak when something actually matters (including beginner principle mistakes!)
           const autoVoice = window.VoiceCoach?.hasKey() && window.VoiceCoach.getPrefs().autoSpeak;
           const liveOn = !!window.LiveVoice?.isConnected?.();
           if ((autoVoice || liveOn) && !gameEnded) {
-            const isGreat = res.grade.cls === 'grade-brilliant' || res.grade.cls === 'grade-great';
             const sharpRushed = moveTimeMs > 0 && moveTimeMs < 2200 && plyCount >= 6 && res.grade.loss >= 65;
             const shouldSpeakMove = cardAlert || !!principle || isGreat || sharpRushed || check || (isCap && res.grade.loss >= 80);
             if (shouldSpeakMove) {
-              playerCommentUrgent = cardAlert || !!principle || isGreat;
               const moveQuality = cardAlert ? 'blunder'
                 : principle ? 'mistake'
                   : res.grade.cls === 'grade-brilliant' ? 'brilliant'
@@ -1275,17 +1309,53 @@
             renderArrows();
           }
 
-          // Speak conceptually about the opponent's move without spoiling arrows
+          // Read the board in plain English for a total beginner (NO red spoiler arrows!)
           const aiCheck = E.isInCheck(state, state.turn);
+          const aiHumanSan = humanizeChessText(aiSan);
+          const pWord = { q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' };
+          const hangingYours = E.hangingPieces(state, state.turn).filter((h) => h.piece !== 'p' || h.severity >= 100);
+          const topHanging = hangingYours.sort((a, b) => b.severity - a.severity)[0] || null;
+          const aiPly = history.length;
+
+          let oppLesson = '';
+          let oppBadge = 'Read the Board';
+          let oppTitle = `Opponent played ${aiHumanSan}`;
+          let oppCls = '';
+          let oppAlert = false;
+
+          if (aiCheck) {
+            oppLesson = `Check! Your king is attacked by ${aiHumanSan}. Save it now: capture the attacker, block the line, or step your king to safety.`;
+            oppBadge = '⚠ Check';
+            oppCls = 'grade-blunder';
+            oppAlert = true;
+          } else if (topHanging) {
+            oppLesson = `Watch out — after ${aiHumanSan}, your ${pWord[topHanging.piece] || 'piece'} on ${topHanging.name} is undefended. Save it, defend it, or trade it!`;
+            oppBadge = '⚠ Undefended';
+            oppCls = 'grade-mistake';
+            oppAlert = true;
+          } else if (currentThreat) {
+            oppLesson = `After ${aiHumanSan}, watch what they're aiming at: ${humanizeChessText(currentThreat.label)}. Pause 2 seconds and scan before you move.`;
+            oppBadge = '💡 Watch Out';
+            oppCls = 'grade-inacc';
+          } else if (aiCap) {
+            oppLesson = `Opponent captured on ${E.sqName(mv.to)} (${aiHumanSan}). Check if you can recapture safely — or if there's an even stronger move.`;
+          } else if (aiPly <= 10) {
+            oppLesson = `Opponent played ${aiHumanSan}. Golden rule: fight for the middle squares, bring out your knights and bishops, and castle early.`;
+          }
+
+          if (tab === 'play' && (!playerCommentUrgent || aiCheck) && oppLesson) {
+            setCoachCard(oppBadge, oppTitle, oppLesson, oppCls, oppAlert);
+          }
+
           const autoVoice = window.VoiceCoach?.hasKey() && window.VoiceCoach.getPrefs().autoSpeak;
           const aiMoveNum = Math.floor(history.length / 2);
           if (tab === 'play' && autoVoice && !playerCommentUrgent) {
             const voiceBusy = window.VoiceCoach.isSpeaking() || window.VoiceCoach.getPhase() === 'thinking';
-            const interestingAi = aiCheck || aiCap || !!currentThreat || aiMoveNum % 2 === 0;
-            if (!voiceBusy && interestingAi) {
-              runVoiceCoach('opponentMove', currentThreat ? currentThreat.label : '', true, '', {
+            const interestingAi = aiCheck || !!topHanging || aiCap || !!currentThreat || aiMoveNum % 3 === 0;
+            if (!voiceBusy && interestingAi && oppLesson) {
+              runVoiceCoach('opponentMove', oppLesson, true, '', {
                 lastMoveSan: aiSan,
-                moveQuality: aiCheck ? 'check' : aiCap ? 'capture' : 'plan'
+                moveQuality: aiCheck ? 'check' : topHanging ? 'mistake' : aiCap ? 'capture' : 'plan'
               });
             }
           }
@@ -2599,6 +2669,18 @@
     if (!VC) return;
     if (VC.isSpeaking() && !isAuto) { VC.stopAudio(); return; }
     if (!VC.hasKey()) {
+      if (!isAuto && (mode === 'chat' || mode === 'think' || mode === 'opening' || mode === 'explain')) {
+        try {
+          const sLocal = displayedState();
+          const localAna = await workerCall('analyze', { fen: E.toFen(sLocal), depth: 3, timeBudgetMs: 220 });
+          const lesson = buildBestMoveLesson(localAna, '');
+          if (lesson) {
+            setCoachCard('Coach Idea', lesson.bestPlain, lesson.sentence, 'grade-best', false);
+            setShowLineBar(E.toFen(sLocal), lesson.pv, 'Best Move');
+            return lesson.sentence;
+          }
+        } catch (_) {}
+      }
       if (!isAuto) {
         $('voiceModalFeedback').textContent = 'Connect your free Gemini key once inside the app (never share it in chat!)';
         $('voiceSetupModal').classList.remove('hidden');
@@ -2659,7 +2741,7 @@
         : mode === 'moveComment'
           ? (alertText || `${extra.lastMoveSan || 'Nice move'}. Take a calm second to scan checks and threats.`)
           : mode === 'opponentMove'
-            ? `Opponent played ${extra.lastMoveSan || ''}. Take a moment to ask what they're attacking before you move.`
+            ? (alertText || `Opponent played ${humanizeChessText(extra.lastMoveSan || '')}. Take a moment to check what they're attacking before you move.`)
             : mode === 'evalReport'
               ? `Evaluation complete. You played like a ${extra.mentality || 'focused player'}, around rating ${extra.elo || 900} with ${extra.accuracy || 65} percent accuracy. ${extra.planText || ''}`
               : mode === 'gameOver'
@@ -2696,8 +2778,8 @@
         if (epoch !== gameEpoch && mode !== 'evalReport' && mode !== 'gameOver') return;
         const heading = mode === 'chat' ? "Here's how to think:"
           : mode === 'welcome' ? (extra.evalGameNum ? `Eval Game ${extra.evalGameNum}/3` : `Let's play smart`)
-            : mode === 'opponentMove' ? `Opponent played ${extra.lastMoveSan || ''}`
-              : mode === 'moveComment' ? (extra.lastMoveSan || personaName)
+            : mode === 'opponentMove' ? `Opponent played ${humanizeChessText(extra.lastMoveSan || '')}`
+              : mode === 'moveComment' ? (humanizeChessText(extra.lastMoveSan || '') || personaName)
                 : mode === 'evalReport' ? (extra.mentality || 'Your Verdict')
                   : (opening !== 'Starting Position' ? opening : 'Coach Advice');
         const cls = (extra.moveQuality === 'blunder' || extra.moveQuality === 'mistake') ? 'grade-mistake' : 'grade-best';
@@ -2709,11 +2791,25 @@
       const pill = $('btnHeaderVoiceState');
       if (pill) {
         pill.classList.add('error');
-        $('headerVoiceLabel').textContent = 'Voice err';
+        $('headerVoiceLabel').textContent = (err?.isCooldown || err?.status === 429) ? 'Quota pause' : 'Voice err';
+      }
+      // If a beginner asks a question while voice/quota is paused, STILL teach them instantly from the local engine!
+      if (!isAuto && (mode === 'chat' || mode === 'think' || mode === 'opening' || mode === 'explain')) {
+        try {
+          const localAna = await workerCall('analyze', { fen: E.toFen(s), depth: 3, timeBudgetMs: 220 });
+          const lesson = buildBestMoveLesson(localAna, '');
+          if (lesson) {
+            setCoachCard('Coach Idea', lesson.bestPlain, `${lesson.sentence} (Voice paused: ${err.message})`, 'grade-best', false);
+            setShowLineBar(E.toFen(s), lesson.pv, 'Best Move');
+            return lesson.sentence;
+          }
+        } catch (_) {}
       }
       if (!isAuto || now - lastAutoVoiceErrorTs > 12000) {
         lastAutoVoiceErrorTs = now;
-        setCoachCard('Voice Error', 'Voice coach issue', err.message, 'grade-inacc', true);
+        if (!isAuto) {
+          setCoachCard('Voice Error', 'Voice coach issue', err.message, 'grade-inacc', true);
+        }
       }
     }
   }

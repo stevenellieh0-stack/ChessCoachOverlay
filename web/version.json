@@ -1,6 +1,6 @@
 {
-  "version": "12.0.0",
-  "build": "v12-quota-smart",
-  "updatedAt": "2026-12-30T12:56:00Z",
-  "notes": "ChessCoach Pro v12.0: Quota-smart voice coach — 30s 429 circuit breaker and 1-call cached auto-coaching (~70% less API quota)."
+  "version": "13.0.0",
+  "build": "v13-true-teacher",
+  "updatedAt": "2026-12-30T19:06:00Z",
+  "notes": "ChessCoach Pro v13.0: Teaches the exact better move and why in plain English, real opponent-move board reading, animated Better Move line, and zero-quota local coach fallback."
 }
