@@ -1,6 +1,6 @@
 {
-  "version": "13.0.0",
-  "build": "v13-true-teacher",
-  "updatedAt": "2026-12-30T19:06:00Z",
-  "notes": "ChessCoach Pro v13.0: Teaches the exact better move and why in plain English, real opponent-move board reading, animated Better Move line, and zero-quota local coach fallback."
+  "version": "14.0.0",
+  "build": "v14-italian-opening",
+  "updatedAt": "2026-12-30T19:48:00Z",
+  "notes": "ChessCoach Pro v14.0: Auto-resets the game and launches a guided Italian Game lesson (the #1 best opening for beginners) with plain-English steps and green teaching arrows."
 }

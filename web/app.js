@@ -1788,7 +1788,8 @@
       playSound('win');
       $('openingStepLabel').textContent = 'Complete!';
       $('openingCoachNote').textContent = `✅ You mastered the ${activeOpening.name} core setup!`;
-      setCoachCard('★ Mastered', activeOpening.name, 'Great opening discipline! Ready for your next step.', 'grade-best');
+      const doneMsg = `You just learned the ${activeOpening.name}! Center pawn, knight, bishop aimed at f7, and solid backup. Ready to play it in a real game?`;
+      setCoachCard('★ Mastered', activeOpening.name, doneMsg, 'grade-best');
       $('btnAiNextStep').textContent = 'Continue with Coach →';
       $('btnAiNextStep').classList.remove('hidden');
       renderOpeningsList();
@@ -1797,6 +1798,7 @@
       return;
     }
     const step = activeOpening.steps[openingStep];
+    const humanSan = humanizeChessText(step.san);
     $('openingStepLabel').textContent = `Step ${openingStep + 1}/${activeOpening.steps.length}`;
     if (step.opponent) {
       $('openingCoachNote').textContent = step.note;
@@ -1812,9 +1814,9 @@
       }, 450);
     } else {
       const m = E.findMoveByUci(state, step.uci);
-      arrows = m ? [{ from: m.from, to: m.to, color: 'rgba(129, 182, 76, 0.85)' }] : [];
-      $('openingCoachNote').textContent = `Play ${step.san}: ${step.note}`;
-      setCoachCard('Opening', `${activeOpening.name}: ${step.san}`, step.note, 'grade-book');
+      arrows = m ? [{ from: m.from, to: m.to, color: 'rgba(129, 182, 76, 0.90)' }] : [];
+      $('openingCoachNote').textContent = `Play ${humanSan}: ${step.note}`;
+      setCoachCard('Best Opening', `${activeOpening.name}: play ${humanSan}`, step.note, 'grade-book');
       renderBoard();
     }
   }
@@ -1830,9 +1832,12 @@
       renderBoard();
       advanceOpeningAuto();
     } else {
+      const humanSan = humanizeChessText(step.san);
+      const m = E.findMoveByUci(state, step.uci);
+      arrows = m ? [{ from: m.from, to: m.to, color: 'rgba(129, 182, 76, 0.90)' }] : [];
       selectedSq = -1;
       playSound('error');
-      setCoachCard('Repertoire', `Try ${step.san}`, step.note, 'grade-inacc');
+      setCoachCard('Try Again', `Play ${humanSan}`, `${step.note} Follow the green arrow!`, 'grade-inacc');
       renderBoard();
     }
   }
@@ -2898,12 +2903,27 @@
   // Show cinematic 15-Minute Evaluation Welcome Screen on first run (under the intro splash)
   const bootProfile = B.load();
   const ev = bootProfile.evaluation || {};
-  if (!restored && !ev.started && !ev.completed) {
+  let v14AutoOpening = false;
+  try {
+    if (!localStorage.getItem('chesscoach_v14_italian_reset') && OPENINGS.length) {
+      localStorage.setItem('chesscoach_v14_italian_reset', '1');
+      localStorage.removeItem(SNAPSHOT_KEY);
+      v14AutoOpening = true;
+    }
+  } catch (_) {}
+
+  if (v14AutoOpening) {
+    $('evalWelcomeScreen').classList.add('hidden');
+    tab = 'train';
+    trainMode = 'openings';
+    syncNavUi();
+    startOpeningDrill(OPENINGS[0]);
+  } else if (!restored && !ev.started && !ev.completed) {
     $('evalWelcomeScreen').classList.remove('hidden');
   }
 
-  // Always launch the cinematic intro animation on fresh open
-  initIntroSplash(restored);
+  // Always launch the cinematic intro animation on fresh open (skip overwriting lesson card on v14 auto-opening)
+  initIntroSplash(restored || v14AutoOpening);
 
   checkForUpdates(false);
   document.addEventListener('visibilitychange', () => {
