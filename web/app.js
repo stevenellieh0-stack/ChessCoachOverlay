@@ -519,10 +519,60 @@
     }
   }
 
-  // Auto-Updater (Service Worker + version.json polling)
+  // Auto-Updater (100% Zero-Tap: Service Worker + version.json + foreground check)
+  const BUILD_STORAGE_KEY = 'chesscoach_active_build';
+  const SNAPSHOT_KEY = 'chesscoach_reload_snapshot';
+  let autoReloadScheduled = false;
+
+  function saveReloadSnapshot() {
+    try {
+      sessionStorage.setItem(SNAPSHOT_KEY, JSON.stringify({
+        tab,
+        fen: E.toFen(state),
+        flipped,
+        lastMove,
+        puzzleIdx
+      }));
+    } catch (_) {}
+  }
+
+  function restoreReloadSnapshot() {
+    try {
+      const raw = sessionStorage.getItem(SNAPSHOT_KEY);
+      if (!raw) return false;
+      sessionStorage.removeItem(SNAPSHOT_KEY);
+      const snap = JSON.parse(raw);
+      if (snap.fen) state = E.parseFen(snap.fen);
+      if (typeof snap.flipped === 'boolean') flipped = snap.flipped;
+      if (snap.lastMove) lastMove = snap.lastMove;
+      if (typeof snap.puzzleIdx === 'number') puzzleIdx = snap.puzzleIdx;
+      if (snap.tab && snap.tab !== 'play') switchTab(snap.tab);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   function showUpdateBanner(msg) {
     $('updateBannerText').textContent = msg;
     $('updateBanner').classList.remove('hidden');
+  }
+
+  function applyUpdateAutomatically(newLabel, newBuild) {
+    if (autoReloadScheduled) return;
+    autoReloadScheduled = true;
+    if (newBuild) {
+      try { localStorage.setItem(BUILD_STORAGE_KEY, newBuild); } catch (_) {}
+    }
+    saveReloadSnapshot();
+    showUpdateBanner(`Auto-updating to ${newLabel}...`);
+    setTimeout(() => {
+      if (waitingWorker) {
+        waitingWorker.postMessage('SKIP_WAITING');
+      } else {
+        window.location.reload();
+      }
+    }, 350);
   }
 
   async function checkForUpdates(manual = false) {
@@ -535,9 +585,17 @@
       $('settingsVersionText').textContent = label;
       $('versionLabel').textContent = `v${info.version} • Auto-Updating`;
 
-      if (currentVersion && currentVersion !== '2.0.0' && info.build !== currentVersion) {
-        showUpdateBanner(`Update ${label} ready!`);
-        statusEl.textContent = `New version ${label} found! Tap Update in the top banner to refresh.`;
+      const storedBuild = localStorage.getItem(BUILD_STORAGE_KEY);
+      if (!storedBuild) {
+        // First run: record current live build
+        localStorage.setItem(BUILD_STORAGE_KEY, info.build);
+        currentVersion = info.build;
+        if (manual) statusEl.textContent = `You're on the latest version (${label}).`;
+      } else if (info.build && info.build !== storedBuild) {
+        // New GitHub Pages deploy detected — update automatically with zero taps!
+        statusEl.textContent = `Updating automatically to ${label}...`;
+        applyUpdateAutomatically(label, info.build);
+        return;
       } else {
         currentVersion = info.build || currentVersion;
         if (manual) statusEl.textContent = `You're on the latest version (${label}).`;
@@ -552,14 +610,15 @@
 
   function registerServiceWorker() {
     if (!('serviceWorker' in navigator)) return;
-    navigator.serviceWorker.register('./sw.js').then((reg) => {
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {
+      reg.update().catch(() => {});
       reg.addEventListener('updatefound', () => {
         const nw = reg.installing;
         if (!nw) return;
         nw.addEventListener('statechange', () => {
           if (nw.state === 'installed' && navigator.serviceWorker.controller) {
             waitingWorker = nw;
-            showUpdateBanner('New coach update ready!');
+            applyUpdateAutomatically('latest version', null);
           }
         });
       });
@@ -569,6 +628,7 @@
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (reloaded) return;
       reloaded = true;
+      saveReloadSnapshot();
       window.location.reload();
     });
   }
@@ -707,8 +767,14 @@
   loadPersisted();
   applyTheme(settings.theme);
   wireEvents();
+  restoreReloadSnapshot();
   registerServiceWorker();
   renderBoard();
   checkForUpdates(false);
-  setInterval(() => checkForUpdates(false), 180000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      checkForUpdates(false);
+    }
+  });
+  setInterval(() => checkForUpdates(false), 120000);
 })();
