@@ -1460,6 +1460,7 @@
     findOpponentThreat,
     analyze,
     gradeMove,
+    explainConcept,
     exactConsequenceReason,
     detectOpening,
     isBookMove,

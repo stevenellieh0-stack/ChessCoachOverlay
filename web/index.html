@@ -94,6 +94,7 @@
         <div class="status-row">
           <div class="opening-chip" id="openingChip">Starting Position</div>
           <div class="status-pills">
+            <span class="engine-badge loading" id="engineBadge" title="Loading Stockfish 19 grandmaster engine">SF19…</span>
             <button class="vision-pill hidden" id="btnVisionToggle" title="Highlight true hanging pieces">👁 X-Ray</button>
             <button class="coach-live-pill" id="btnHeaderVoiceState" title="Coach voice status">
               <span class="live-dot" id="headerVoiceDot"></span>
@@ -243,6 +244,7 @@
           <div class="card-text-light" id="puzzleStatus">Find the winning tactic on the board!</div>
           <div class="coach-actions">
             <button class="btn gold" id="btnPuzzleHint">💡 Clue</button>
+            <button class="btn hidden" id="btnPuzzleShowAnswer">Show Move</button>
             <button class="btn primary" id="btnNextPuzzle">Next Puzzle →</button>
           </div>
         </section>
@@ -481,6 +483,9 @@
             <button class="btn primary" id="btnCheckUpdates">Check Now</button>
             <button class="btn" id="btnInstallSettings">Add to Home</button>
           </div>
+          <div class="card-text-light" style="margin-top:8px; font-size:10.5px; opacity:0.78;">
+            Analysis engine: <strong id="settingsEngineStatus">Stockfish 19 Lite (NNUE WASM)</strong> • <a href="./STOCKFISH_LICENSE.txt" target="_blank" rel="noopener" style="color:var(--emerald);">GPL-3.0</a>
+          </div>
         </div>
       </section>
     </main>
@@ -534,10 +539,12 @@
       </div>
       <svg class="eval-graph-svg" id="reportEvalGraph" viewBox="0 0 320 88" preserveAspectRatio="none"></svg>
       <div class="card-text-light" id="gameOverText" style="text-align:left;"></div>
-      <div class="coach-actions" style="margin-top:12px;">
-        <button class="btn gold hidden" id="btnReportDrill">Fix Turning Pt</button>
-        <button class="btn primary" id="btnGameOverNew">New Game</button>
-        <button class="btn" id="btnGameOverClose">Close</button>
+      <div class="review-key-list hidden" id="reviewKeyMoves"></div>
+      <div class="coach-actions" style="margin-top:12px; flex-wrap:wrap;">
+        <button class="btn gold hidden" id="btnReportDrill" style="flex:1 1 100%;">🎯 Replay My 3 Mistakes</button>
+        <button class="btn" id="btnReportVoice" style="white-space:nowrap;">🔊 Review</button>
+        <button class="btn primary" id="btnGameOverNew" style="white-space:nowrap;">Next Match →</button>
+        <button class="btn" id="btnGameOverClose" style="white-space:nowrap;">Close</button>
       </div>
     </div>
   </div>
@@ -705,6 +712,7 @@
   <script src="./endgames.js"></script>
   <script src="./voice-coach.js"></script>
   <script src="./live-voice.js"></script>
+  <script src="./stockfish-client.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

@@ -1,6 +1,6 @@
 {
-  "version": "15.0.0",
-  "build": "v15-level-first",
-  "updatedAt": "2026-12-30T20:10:00Z",
-  "notes": "ChessCoach Pro v15.0: Clean fresh reset back to the 3-Game AI Evaluation first (preserves API key) so the AI reads your real level before teaching openings and tailored lessons."
+  "version": "16.0.0",
+  "build": "v16-stockfish19-replay",
+  "updatedAt": "2026-12-30T20:16:00Z",
+  "notes": "ChessCoach Pro v16.0: Real Stockfish 19 Lite NNUE WASM engine, interactive Replay My 3 Mistakes trainer with progressive clues, and quota-smart 3-moment 20s post-game voice review."
 }

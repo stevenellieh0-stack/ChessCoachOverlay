@@ -118,8 +118,12 @@
   // Drag-and-drop state
   let dragState = null; // { from, piece, ghostEl, startX, startY, dragging }
 
-  // Report drill target
+  // Report drill target & Replay My 3 Mistakes queue (v16.0)
   let reportTurningPoint = null;
+  let mistakeQueue = [];
+  let mistakeQueueIdx = 0;
+  let mistakeWrongTries = 0;
+  let lastGameReviewText = '';
 
   // Auto-updater
   let deferredInstallPrompt = null;
@@ -137,6 +141,36 @@
   const workerCbs = new Map();
 
   function initWorker() {
+    if (window.StockfishClient) {
+      window.StockfishClient.onStatus((st) => {
+        const badge = $('engineBadge');
+        const setTxt = $('settingsEngineStatus');
+        if (badge) {
+          badge.classList.remove('loading', 'fallback');
+          if (st === 'sf19') {
+            badge.textContent = 'SF19';
+            badge.title = 'Stockfish 19 Lite NNUE WASM active';
+          } else if (st === 'loading') {
+            badge.classList.add('loading');
+            badge.textContent = 'SF19…';
+            badge.title = 'Loading Stockfish 19 grandmaster engine...';
+          } else {
+            badge.classList.add('fallback');
+            badge.textContent = 'JS';
+            badge.title = 'Built-in JS engine active (offline fallback)';
+          }
+        }
+        if (setTxt) {
+          setTxt.textContent = st === 'sf19'
+            ? 'Stockfish 19 Lite (Active • WASM)'
+            : st === 'loading'
+              ? 'Stockfish 19 Lite (Loading...)'
+              : 'Built-in JS Engine (Fallback)';
+        }
+      });
+      window.StockfishClient.init();
+    }
+
     if (typeof Worker === 'undefined') return;
     try {
       worker = new Worker('./engine-worker.js');
@@ -154,7 +188,34 @@
     }
   }
 
-  function workerCall(type, payload) {
+  async function workerCall(type, payload) {
+    const SF = window.StockfishClient;
+    if (SF && SF.isReady() && payload?.fen) {
+      try {
+        if (type === 'analyze') {
+          return await SF.analyze(payload.fen, {
+            depth: payload.depth ? Math.max(9, payload.depth * 3 + 2) : 11,
+            movetime: Math.max(220, payload.timeBudgetMs || 260),
+            multipv: 2
+          });
+        }
+        if (type === 'evaluateMove') {
+          const res = await SF.evaluateMove(payload.fen, payload.uci, {
+            isBook: !!payload.isBook,
+            depth: 10,
+            movetime: Math.max(220, payload.timeBudgetMs || 240)
+          });
+          if (res) return res;
+        }
+        if (type === 'adaptiveMove') {
+          const res = await SF.pickAdaptiveMove(payload.fen, payload.profile || null);
+          if (res) return res;
+        }
+      } catch (_) {
+        // Gracefully fall through to built-in JS engine worker
+      }
+    }
+
     return new Promise((resolve) => {
       if (!worker) {
         try {
@@ -186,7 +247,7 @@
           workerCbs.delete(id);
           resolve(null);
         }
-      }, 2500);
+      }, 2800);
     });
   }
 
@@ -963,7 +1024,7 @@
       handleVisionSquareTap(idx, e.currentTarget);
       return;
     }
-    if (botThinking || gameEnded || activeShowLine) return;
+    if (botThinking || (tab === 'play' && gameEnded) || activeShowLine) return;
     if (!isLive()) { viewIndex = -1; renderBoard(); return; }
     if (tab === 'play' && settings.playerSide !== 'both' && state.turn !== settings.playerSide) return;
     if (tab === 'train' && trainMode === 'endgames' && state.turn !== 'w') return;
@@ -1127,7 +1188,7 @@
       if (beforeState.turn === 'w') clockWhiteMs += incMs;
       else clockBlackMs += incMs;
     }
-    const entry = { stateBefore: beforeState, move, san, uci, grade: null, evalCp: E.evaluate(state), moveTimeMs };
+    const entry = { stateBefore: beforeState, move, san, uci, isPlayerMove: !isBot, grade: null, evalCp: E.evaluate(state), moveTimeMs };
     history.push(entry);
     const pKey = E.positionKey(state);
     positionCounts.set(pKey, (positionCounts.get(pKey) || 0) + 1);
@@ -1153,6 +1214,7 @@
     const reps = positionCounts.get(pKey) || 0;
     if (nextMoves.length === 0 || E.insufficientMaterial(state) || state.halfmove >= 100 || reps >= 3) {
       const isMate = nextMoves.length === 0 && check;
+      entry.evalCp = isMate ? (state.turn === 'w' ? -94999 : 94999) : 0;
       const reason = isMate ? 'Checkmate' : nextMoves.length === 0 ? 'Stalemate' : reps >= 3 ? 'Threefold Repetition' : state.halfmove >= 100 ? '50-Move Rule' : 'Insufficient Material';
       const result = isMate
         ? ((state.turn !== settings.playerSide || (tab === 'train' && trainMode === 'endgames' && state.turn === 'b')) ? 'win' : 'loss')
@@ -1188,6 +1250,12 @@
         if (!res || epoch !== gameEpoch) return;
         entry.grade = res.grade;
         entry.evalCp = res.after.evalCp;
+        entry.beforeBestUci = res.before?.bestMove ? E.toUci(res.before.bestMove) : '';
+        entry.beforeBestSan = res.before?.tip?.san || '';
+        entry.beforeHint = res.before?.tip?.hint || '';
+        entry.beforePv = res.before?.pv || [];
+        entry.consequenceShort = res.consequence?.short || '';
+        entry.evalEngine = res.engine || res.before?.engine || 'js';
         const consequenceText = res.consequence?.short || '';
         const alert = res.grade.cls === 'grade-blunder' || res.grade.cls === 'grade-mistake';
         if (alert && tab === 'play') gameBlunders += 1;
@@ -1250,17 +1318,17 @@
             playerCommentUrgent = true;
           }
 
-          // Smart Silence: only speak when something actually matters (including beginner principle mistakes!)
+          // 3-Moment Quota-Smart Voice Policy:
+          // Live play speaks ONLY on true danger (blunder, severe king exposure, check) — written card + SF19 arrow ALWAYS update!
           const autoVoice = window.VoiceCoach?.hasKey() && window.VoiceCoach.getPrefs().autoSpeak;
           const liveOn = !!window.LiveVoice?.isConnected?.();
           if ((autoVoice || liveOn) && !gameEnded) {
-            const sharpRushed = moveTimeMs > 0 && moveTimeMs < 2200 && plyCount >= 6 && res.grade.loss >= 65;
-            const shouldSpeakMove = cardAlert || !!principle || isGreat || sharpRushed || check || (isCap && res.grade.loss >= 80);
-            if (shouldSpeakMove) {
-              const moveQuality = cardAlert ? 'blunder'
-                : principle ? 'mistake'
-                  : res.grade.cls === 'grade-brilliant' ? 'brilliant'
-                    : res.grade.cls === 'grade-great' ? 'great' : 'good';
+            const sharpRushed = moveTimeMs > 0 && moveTimeMs < 2200 && plyCount >= 6 && res.grade.loss >= 140;
+            const severePrinciple = !!(principle && principle.severe);
+            const isTrueDanger = res.grade.cls === 'grade-blunder' || res.grade.loss >= 180 || severePrinciple || check || sharpRushed;
+            if (isTrueDanger) {
+              const moveQuality = (res.grade.cls === 'grade-blunder' || severePrinciple) ? 'blunder'
+                : res.grade.cls === 'grade-mistake' ? 'mistake' : 'good';
               runVoiceCoach('moveComment', text, true, '', {
                 lastMoveSan: san,
                 moveQuality,
@@ -1348,14 +1416,14 @@
           }
 
           const autoVoice = window.VoiceCoach?.hasKey() && window.VoiceCoach.getPrefs().autoSpeak;
-          const aiMoveNum = Math.floor(history.length / 2);
           if (tab === 'play' && autoVoice && !playerCommentUrgent) {
             const voiceBusy = window.VoiceCoach.isSpeaking() || window.VoiceCoach.getPhase() === 'thinking';
-            const interestingAi = aiCheck || !!topHanging || aiCap || !!currentThreat || aiMoveNum % 3 === 0;
+            const majorHanging = topHanging && topHanging.severity >= 320;
+            const interestingAi = aiCheck || !!majorHanging;
             if (!voiceBusy && interestingAi && oppLesson) {
               runVoiceCoach('opponentMove', oppLesson, true, '', {
                 lastMoveSan: aiSan,
-                moveQuality: aiCheck ? 'check' : topHanging ? 'mistake' : aiCap ? 'capture' : 'plan'
+                moveQuality: aiCheck ? 'check' : 'mistake'
               });
             }
           }
@@ -1374,14 +1442,75 @@
     const profile = B.load();
     const perfRating = Math.max(400, Math.min(2400, profile.elo + (result === 'win' ? 110 : result === 'loss' ? -110 : 0) + Math.round((accNum - 70) * 3)));
 
-    // Find biggest turning point
-    let tp = null;
+    // Collect the top 3 biggest player mistakes (uses Stockfish's real best move when available!)
+    const rawMistakes = [];
     history.forEach((h, i) => {
-      if (h.grade && (!tp || h.grade.loss > tp.loss)) {
-        tp = { index: i, san: h.san, loss: h.grade.loss, fen: E.toFen(h.stateBefore), label: h.grade.label };
+      if (!h.isPlayerMove || !h.grade || h.grade.loss < 70) return;
+      if (h.beforeBestUci && h.uci === h.beforeBestUci) return;
+      const mvNum = Math.floor(i / 2) + 1;
+      const fenBefore = E.toFen(h.stateBefore);
+      let bestUci = h.beforeBestUci || '';
+      let bestSan = h.beforeBestSan || '';
+      let hint = h.beforeHint || '';
+      let pv = h.beforePv || [];
+      if (!bestUci) {
+        const quick = E.analyze(h.stateBefore, 2, 110);
+        bestUci = quick.bestMove ? E.toUci(quick.bestMove) : '';
+        bestSan = quick.tip?.san || '';
+        hint = quick.tip?.hint || '';
+        pv = quick.pv || [];
       }
+      if (!bestUci || bestUci === h.uci) return;
+      const pieceNames = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+      const bestMvObj = E.findMoveByUci(h.stateBefore, bestUci);
+      const bestPiece = bestMvObj ? h.stateBefore.board[bestMvObj.from] : null;
+      const pieceClue = bestPiece && bestMvObj
+        ? `Look at your ${pieceNames[bestPiece.type] || 'piece'} on ${E.sqName(bestMvObj.from)}.`
+        : 'Look for the most active forcing move.';
+      const whyPlain = String(hint || 'Improves your position and keeps pieces safe.')
+        .replace(/\[.*?\]/g, '').replace(/Black\/White/g, 'your opponent').trim();
+      const shortConseq = h.consequenceShort ? humanizeChessText(h.consequenceShort) : '';
+      const cleanConseq = shortConseq
+        .replace(/Stronger was [^.]+\.\s*/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const whyLower = whyPlain.charAt(0).toLowerCase() + whyPlain.slice(1);
+      const bestDisp = humanizeChessText(bestSan);
+      const isMateLoss = h.grade.loss >= 50000;
+      rawMistakes.push({
+        id: `gm_${Date.now()}_${i}`,
+        index: i,
+        moveNum: mvNum,
+        fen: fenBefore,
+        playedSan: h.san,
+        playedPlain: humanizeChessText(h.san),
+        bestUci,
+        bestSan,
+        bestPlain: bestDisp,
+        loss: h.grade.loss,
+        isMateLoss,
+        label: h.grade.label,
+        categoryLabel: isMateLoss ? 'Mate Missed' : h.grade.loss >= 200 ? 'Blunder' : 'Mistake',
+        clue: whyPlain,
+        pieceClue,
+        reason: cleanConseq
+          ? `${cleanConseq} Better was ${bestDisp} — ${whyLower}`
+          : `Better was ${bestDisp} — ${whyLower}`,
+        pv,
+        source: h.evalEngine || 'js'
+      });
     });
-    reportTurningPoint = tp && tp.loss >= 80 ? tp : null;
+
+    const top3 = rawMistakes
+      .sort((a, b) => b.loss - a.loss)
+      .slice(0, 3)
+      .sort((a, b) => a.index - b.index);
+    mistakeQueue = top3;
+    mistakeQueueIdx = 0;
+
+    // Biggest single turning point (worst drop)
+    const worstMistake = rawMistakes.length ? rawMistakes.reduce((a, b) => (b.loss > a.loss ? b : a)) : null;
+    reportTurningPoint = worstMistake || null;
 
     const evals = history.map((h) => h.evalCp ?? 0);
     const topHabit = B.getTopHabit(profile);
@@ -1389,6 +1518,15 @@
     const avgMoveMs = gamePlayerTimes.length
       ? Math.round(gamePlayerTimes.reduce((s, t) => s + t, 0) / gamePlayerTimes.length)
       : 0;
+
+    // Build ONE sharp 20-second spoken review covering the exact 3 deciding moments
+    const resWord = result === 'win' ? 'Great win' : result === 'draw' ? 'Solid draw' : 'Tough game, great lesson';
+    const paceBit = avgMoveMs > 0 && avgMoveMs < 2200 ? ' You moved very fast, so pause two seconds on big turns.' : '';
+    const momentBit = top3.length
+      ? `Here are the ${top3.length === 1 ? 'key moment' : `${top3.length} key moments`}: ` +
+        top3.map((m) => `move ${m.moveNum}, you played ${m.playedPlain} instead of ${m.bestPlain}`).join('; ') + '.'
+      : 'No big blunders — you kept your pieces safe all game.';
+    lastGameReviewText = `${resWord}. Accuracy ${accNum} percent.${paceBit} ${momentBit} Tap Replay My Mistakes to lock them into your brain!`;
 
     const summary = {
       result,
@@ -1402,6 +1540,8 @@
       totalPlayerMoves: gamePlayerTimes.length,
       blunders: gameBlunders,
       turningPoint: reportTurningPoint,
+      keyMistakes: top3,
+      reviewText: lastGameReviewText,
       evals,
       focusHabit,
       pgn: E.exportPgn(history, { result: result === 'win' ? (settings.playerSide === 'b' ? '0-1' : '1-0') : result === 'loss' ? (settings.playerSide === 'b' ? '1-0' : '0-1') : '1/2-1/2' })
@@ -1430,12 +1570,19 @@
     showGameReport(summary, reason, evalNextNum);
 
     if (window.VoiceCoach?.hasKey() && window.VoiceCoach.getPrefs().autoSpeak) {
-      runVoiceCoach('gameOver', focusHabit, true, '', {
+      runVoiceCoach('gameOver', lastGameReviewText, true, '', {
         result,
         reason,
         accuracy: accNum
       });
     }
+  }
+
+  function startMistakeQueueAt(idx = 0) {
+    if (!mistakeQueue.length) return;
+    mistakeQueueIdx = Math.max(0, Math.min(mistakeQueue.length - 1, idx));
+    $('gameOverModal').classList.add('hidden');
+    loadMistakeReplay(mistakeQueue[mistakeQueueIdx], mistakeQueueIdx, mistakeQueue.length);
   }
 
   function showGameReport(summary, reasonLabel = 'Game Complete', evalNextNum = 0) {
@@ -1450,16 +1597,46 @@
     $('reportPerfVal').textContent = summary.perfRating;
 
     renderEvalGraph(summary.evals || []);
-    const tpHtml = summary.turningPoint
-      ? `<strong>Turning point:</strong> Move ${Math.floor(summary.turningPoint.index / 2) + 1} (${summary.turningPoint.san}) dropped ~${(summary.turningPoint.loss / 100).toFixed(1)} pawns.<br/>`
-      : `<strong>Clean game!</strong> No massive blunders detected.<br/>`;
+    const keyList = summary.keyMistakes || [];
+    const tpHtml = keyList.length
+      ? `<strong>${keyList.length} move${keyList.length > 1 ? 's' : ''} decided this game</strong> — replay ${keyList.length > 1 ? 'them' : 'it'} right now to train your brain!<br/>`
+      : `<strong>Clean game!</strong> No big blunders found.<br/>`;
     const nextCfg = evalNextNum ? B.getEvalGameConfig(B.load()) : null;
     const cleanShort = nextCfg ? nextCfg.short.replace(/\s*\((White|Black)\)\s*/g, '').trim() : '';
     const nextLine = nextCfg
       ? `<br/><strong>Next:</strong> Game ${nextCfg.gameNum}/3 as ${nextCfg.side === 'b' ? 'Black' : 'White'} (${nextCfg.timerLabel}) — ${cleanShort}.`
       : '';
     $('gameOverText').innerHTML = `${tpHtml}<strong>Focus:</strong> ${summary.focusHabit}${nextLine}`;
-    $('btnReportDrill').classList.toggle('hidden', !summary.turningPoint);
+
+    const kmWrap = $('reviewKeyMoves');
+    if (kmWrap) {
+      if (keyList.length) {
+        kmWrap.innerHTML = keyList.map((m, idx) => `
+          <div class="review-key-item ${m.loss < 200 ? 'sev-mistake' : ''}" data-mkidx="${idx}">
+            <div class="review-key-meta">
+              <div class="review-key-title">Move ${m.moveNum}: ${m.playedPlain}</div>
+              <div class="review-key-sub">Tap to find the better move yourself (${m.categoryLabel})</div>
+            </div>
+            <div class="review-key-drop">${m.isMateLoss ? 'Mate!' : `-${(m.loss / 100).toFixed(1)}`}</div>
+          </div>
+        `).join('');
+        kmWrap.querySelectorAll('.review-key-item').forEach((el) => {
+          el.addEventListener('click', () => startMistakeQueueAt(parseInt(el.dataset.mkidx, 10) || 0));
+        });
+        kmWrap.classList.remove('hidden');
+      } else {
+        kmWrap.innerHTML = '';
+        kmWrap.classList.add('hidden');
+      }
+    }
+
+    const drillBtn = $('btnReportDrill');
+    if (drillBtn) {
+      drillBtn.classList.toggle('hidden', !keyList.length);
+      drillBtn.textContent = keyList.length === 1
+        ? '🎯 Replay My Mistake'
+        : `🎯 Replay My ${keyList.length} Mistakes`;
+    }
     $('btnGameOverNew').textContent = evalNextNum ? `Game ${evalNextNum}/3 →` : 'Next Match →';
     reportTurningPoint = summary.turningPoint || null;
     $('gameOverModal').classList.remove('hidden');
@@ -1617,6 +1794,9 @@
   // --- TRAIN: PUZZLES (Adaptive + Multi-move Mate in 2) ---
   function loadPuzzle(idx) {
     stopShowLine();
+    gameEpoch += 1;
+    gameEnded = false;
+    botThinking = false;
     activeMistakeReplay = null;
     if (!PUZZLES.length) return;
     puzzleIdx = (idx + PUZZLES.length) % PUZZLES.length;
@@ -1637,17 +1817,23 @@
     $('puzzleStreakBadge').textContent = `Streak: ${puzzleStreak} 🔥`;
     $('puzzleTitle').textContent = p.title;
     $('puzzleStatus').textContent = `${state.turn === 'w' ? 'White' : 'Black'} to move — find the best tactic!`;
+    $('btnPuzzleShowAnswer')?.classList.add('hidden');
+    $('btnNextPuzzle').textContent = 'Next Puzzle →';
     setCoachCard('Puzzle', p.title, 'Look for Checks, Captures, and Threats first.');
     renderBoard();
   }
 
-  function loadMistakeReplay(mistake) {
+  function loadMistakeReplay(mistake, queuePos = -1, queueTotal = 0) {
     stopShowLine();
+    gameEpoch += 1;
+    gameEnded = false;
+    botThinking = false;
     tab = 'train';
     trainMode = 'puzzles';
     syncNavUi();
     syncTrainSubUi();
     activeMistakeReplay = mistake;
+    mistakeWrongTries = 0;
     puzzleSolved = false;
     state = E.parseFen(mistake.fen);
     history = [];
@@ -1658,11 +1844,26 @@
     arrows = [];
     currentThreat = null;
     flipped = state.turn === 'b';
-    $('puzzleThemeBadge').textContent = `Vault • ${mistake.categoryLabel}`;
-    $('puzzleStreakBadge').textContent = `Played: ${mistake.playedSan}`;
-    $('puzzleTitle').textContent = 'Fix Your Mistake';
-    $('puzzleStatus').textContent = `You played ${mistake.playedSan}. Find the winning move instead!`;
-    setCoachCard('Replay', 'Fix Your Real Game', mistake.reason, 'grade-mistake', true);
+    const isQueue = queuePos >= 0 && queueTotal > 0;
+    const playedDisp = mistake.playedPlain || humanizeChessText(mistake.playedSan);
+    $('puzzleThemeBadge').textContent = isQueue
+      ? `Mistake ${queuePos + 1}/${queueTotal} • ${mistake.categoryLabel}`
+      : `Vault • ${mistake.categoryLabel}`;
+    $('puzzleStreakBadge').textContent = mistake.moveNum
+      ? `Move ${mistake.moveNum}: ${playedDisp}`
+      : `Played: ${playedDisp}`;
+    $('puzzleTitle').textContent = isQueue ? 'Fix Your Real Game' : 'Fix Your Mistake';
+    $('puzzleStatus').textContent = `You played ${playedDisp}. Find the stronger move yourself!`;
+    $('btnPuzzleShowAnswer')?.classList.add('hidden');
+    $('btnAiNextStep')?.classList.add('hidden');
+    $('btnNextPuzzle').textContent = isQueue && queuePos + 1 < queueTotal
+      ? `Skip to ${queuePos + 2}/${queueTotal} →`
+      : 'Next Puzzle →';
+    setShowLineBar('', []);
+    const startMsg = mistake.clue
+      ? `Don't peek yet — think! Goal: ${mistake.clue.toLowerCase().replace(/^./, (c) => c.toUpperCase())}`
+      : `You played ${playedDisp}. Scan checks, captures, and threats to find a stronger move.`;
+    setCoachCard(isQueue ? `Replay ${queuePos + 1}/${queueTotal}` : 'Replay', 'Find the Better Move', startMsg, 'grade-mistake', true);
     renderBoard();
   }
 
@@ -1672,24 +1873,63 @@
 
     if (activeMistakeReplay) {
       if (uci === activeMistakeReplay.bestUci) {
+        const solved = activeMistakeReplay;
+        const solvedFen = solved.fen;
         puzzleSolved = true;
         state = E.applyMoveRaw(state, move);
         lastMove = move; arriveSq = move.to; selectedSq = -1;
         arrows = [{ from: move.from, to: move.to, color: 'rgba(129, 182, 76, 0.92)' }];
         playSound('win');
-        B.recordMistakeReview(activeMistakeReplay.id, true);
-        $('puzzleStatus').textContent = `✅ Mastered! ${activeMistakeReplay.bestSan} fixes it.`;
-        setCoachCard('★ Mastered', 'Mistake Fixed!', activeMistakeReplay.reason, 'grade-best');
-        $('btnAiNextStep').textContent = 'Continue with Coach →';
-        $('btnAiNextStep').classList.remove('hidden');
+        if (solved.id && !String(solved.id).startsWith('gm_') && !String(solved.id).startsWith('tp_')) {
+          B.recordMistakeReview(solved.id, true);
+        }
+        const bestDisp = solved.bestPlain || humanizeChessText(solved.bestSan);
+        const dropTxt = solved.loss ? ` (saves ~${(solved.loss / 100).toFixed(1)} pawns!)` : '';
+        $('puzzleStatus').textContent = `✅ Nailed it! ${bestDisp}${dropTxt}`;
+        setCoachCard('★ Fixed!', `${bestDisp} — nice find!`, solved.reason, 'grade-best');
+        $('btnPuzzleShowAnswer')?.classList.add('hidden');
+        if (solved.pv?.length) {
+          setShowLineBar(solvedFen, solved.pv, 'See Line');
+        }
+
+        const hasNextInQueue = mistakeQueue.length > 0 && mistakeQueueIdx + 1 < mistakeQueue.length;
+        if (hasNextInQueue) {
+          $('btnNextPuzzle').textContent = `Next Mistake (${mistakeQueueIdx + 2}/${mistakeQueue.length}) →`;
+          $('btnAiNextStep').classList.add('hidden');
+        } else {
+          $('btnNextPuzzle').textContent = 'Next Puzzle →';
+          $('btnAiNextStep').textContent = mistakeQueue.length > 1
+            ? `All ${mistakeQueue.length} Fixed! Continue →`
+            : 'Continue with Coach →';
+          $('btnAiNextStep').classList.remove('hidden');
+          mistakeQueue = [];
+        }
         activeMistakeReplay = null;
         renderBoard();
       } else {
+        mistakeWrongTries += 1;
         selectedSq = -1;
         playSound('error');
-        B.recordMistakeReview(activeMistakeReplay.id, false);
-        $('puzzleStatus').textContent = `Not quite! ${activeMistakeReplay.reason}`;
-        setCoachCard('Try Again', 'Look closer', activeMistakeReplay.reason, 'grade-inacc');
+        if (activeMistakeReplay.id && !String(activeMistakeReplay.id).startsWith('gm_') && !String(activeMistakeReplay.id).startsWith('tp_')) {
+          B.recordMistakeReview(activeMistakeReplay.id, false);
+        }
+        const bestMv = E.findMoveByUci(E.parseFen(activeMistakeReplay.fen), activeMistakeReplay.bestUci);
+        if (mistakeWrongTries === 1) {
+          const hint = activeMistakeReplay.clue || 'Scan checks, captures, and threats first.';
+          $('puzzleStatus').textContent = `Not quite — clue: ${hint}`;
+          setCoachCard('Try Again (1)', 'Think deeper', hint, 'grade-inacc');
+        } else if (mistakeWrongTries === 2) {
+          const pClue = activeMistakeReplay.pieceClue || 'Check which piece is undefended or asleep.';
+          $('puzzleStatus').textContent = `Hint: ${pClue}`;
+          setCoachCard('Hint (2)', 'Almost there', `${pClue} Or tap Show Move below.`, 'grade-inacc');
+          $('btnPuzzleShowAnswer')?.classList.remove('hidden');
+        } else {
+          if (bestMv) arrows = [{ from: bestMv.from, to: bestMv.to, color: 'rgba(129, 182, 76, 0.92)' }];
+          const bestDisp = activeMistakeReplay.bestPlain || humanizeChessText(activeMistakeReplay.bestSan);
+          $('puzzleStatus').textContent = `Follow the green arrow: play ${bestDisp}!`;
+          setCoachCard('Show Answer', `Play ${bestDisp}`, activeMistakeReplay.reason, 'grade-book');
+          $('btnPuzzleShowAnswer')?.classList.remove('hidden');
+        }
         renderBoard();
       }
       return;
@@ -2292,10 +2532,45 @@
     $('playerSideSelect').addEventListener('change', (e) => { settings.playerSide = e.target.value; savePersisted(); resetGame({ speakWelcome: true }); });
 
     $('btnPuzzleHint').addEventListener('click', () => {
-      const hint = activeMistakeReplay ? activeMistakeReplay.reason : PUZZLES[puzzleIdx]?.hint;
-      $('puzzleStatus').textContent = `💡 Clue: ${hint}`;
+      if (activeMistakeReplay) {
+        const clue = mistakeWrongTries >= 1
+          ? (activeMistakeReplay.pieceClue || activeMistakeReplay.clue)
+          : (activeMistakeReplay.clue || activeMistakeReplay.pieceClue);
+        $('puzzleStatus').textContent = `💡 Clue: ${clue || 'Scan checks, captures, and threats.'}`;
+        $('btnPuzzleShowAnswer')?.classList.remove('hidden');
+      } else {
+        const hint = PUZZLES[puzzleIdx]?.hint;
+        $('puzzleStatus').textContent = `💡 Clue: ${hint}`;
+        $('btnPuzzleShowAnswer')?.classList.remove('hidden');
+      }
     });
-    $('btnNextPuzzle').addEventListener('click', () => launchDirectorSession('puzzle'));
+    $('btnPuzzleShowAnswer')?.addEventListener('click', () => {
+      let targetUci = '';
+      let msg = '';
+      if (activeMistakeReplay) {
+        targetUci = activeMistakeReplay.bestUci;
+        msg = `Follow the green arrow: ${activeMistakeReplay.bestPlain || humanizeChessText(activeMistakeReplay.bestSan)}. ${activeMistakeReplay.reason}`;
+      } else {
+        const p = PUZZLES[puzzleIdx];
+        targetUci = p?.solution?.[puzzleStep] || '';
+        msg = p?.explanation || 'Follow the green arrow!';
+      }
+      const mv = targetUci ? E.findMoveByUci(state, targetUci) : null;
+      if (mv) {
+        arrows = [{ from: mv.from, to: mv.to, color: 'rgba(129, 182, 76, 0.92)' }];
+        $('puzzleStatus').textContent = `Follow the green arrow!`;
+        setCoachCard('Show Move', humanizeChessText(E.toSan(state, mv)), msg, 'grade-book');
+        renderBoard();
+      }
+    });
+    $('btnNextPuzzle').addEventListener('click', () => {
+      if (mistakeQueue.length > 0 && mistakeQueueIdx + 1 < mistakeQueue.length) {
+        startMistakeQueueAt(mistakeQueueIdx + 1);
+      } else {
+        mistakeQueue = [];
+        launchDirectorSession('puzzle');
+      }
+    });
     $('btnStartVision').addEventListener('click', () => (visionRunning ? stopVisionDrill() : startVisionDrill()));
 
     $('btnLoadFen').addEventListener('click', () => {
@@ -2335,26 +2610,30 @@
       if (pend) commitMove(pend.move, false, pend.moveTimeMs);
     });
 
-    // Report modal actions — AI Director chooses next step automatically!
+    // Report modal actions — Replay My 3 Mistakes + 20s Review + AI Director next step
     $('btnGameOverNew').addEventListener('click', () => {
       $('gameOverModal').classList.add('hidden');
       launchDirectorSession();
     });
     $('btnGameOverClose').addEventListener('click', () => $('gameOverModal').classList.add('hidden'));
+    $('btnReportVoice')?.addEventListener('click', () => {
+      window.VoiceCoach?.unlockAudio?.();
+      if (!lastGameReviewText) return;
+      if (window.VoiceCoach?.hasKey()) {
+        runVoiceCoach('gameOver', lastGameReviewText, false);
+      } else {
+        $('gameOverText').innerHTML = `${lastGameReviewText}`;
+      }
+    });
     $('btnReportDrill').addEventListener('click', () => {
+      if (mistakeQueue.length) {
+        startMistakeQueueAt(0);
+        return;
+      }
       const tp = reportTurningPoint;
       $('gameOverModal').classList.add('hidden');
       if (tp) {
-        const res = E.analyze(E.parseFen(tp.fen), 2, 140);
-        loadMistakeReplay({
-          id: `tp_${Date.now()}`,
-          fen: tp.fen,
-          playedSan: tp.san,
-          bestUci: res.bestMove ? E.toUci(res.bestMove) : '',
-          bestSan: res.tip?.san || '',
-          categoryLabel: 'Turning Point',
-          reason: res.tip?.hint || 'Find the move that saves the position!'
-        });
+        loadMistakeReplay(tp);
       }
     });
 
@@ -2750,12 +3029,12 @@
             : mode === 'evalReport'
               ? `Evaluation complete. You played like a ${extra.mentality || 'focused player'}, around rating ${extra.elo || 900} with ${extra.accuracy || 65} percent accuracy. ${extra.planText || ''}`
               : mode === 'gameOver'
-                ? `Game over. Your accuracy was ${extra.accuracy || 65} percent. ${alertText || 'Stay calm and focus on one lesson next game.'}`
+                ? (alertText || `Game over. Your accuracy was ${extra.accuracy || 65} percent. Stay calm and focus on one lesson next game.`)
                 : (alertText || $('coachText').textContent);
 
       // Quota-smart: reserve full LLM text calls for user questions & the 3-Game Verdict.
-      // Auto move reactions use 1 single cached TTS call (~70% less quota + 2x faster!).
-      const useDirectTts = isAuto && mode !== 'evalReport';
+      // Auto danger pings & crafted 20s post-game reviews use 1 cached TTS call (0 calls on replay!).
+      const useDirectTts = (isAuto && mode !== 'evalReport') || (mode === 'gameOver' && !!alertText);
 
       const spoken = await VC.generateAndSpeak({
         mode,

@@ -962,6 +962,75 @@ html, body {
 .mistake-title { font-size: 12.5px; font-weight: 800; color: var(--text); }
 .mistake-sub { font-size: 11px; color: var(--text-muted); margin-top: 2px; line-height: 1.3; }
 
+/* v16.0 Stockfish 19 Badge & 3-Moment Review List */
+.engine-badge {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(129, 182, 76, 0.45);
+  background: rgba(129, 182, 76, 0.14);
+  color: #a9e072;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.engine-badge.loading {
+  border-color: rgba(247, 198, 49, 0.45);
+  background: rgba(247, 198, 49, 0.12);
+  color: var(--gold);
+}
+.engine-badge.fallback {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+}
+
+.review-key-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 9px;
+  text-align: left;
+}
+.review-key-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  border-left: 3px solid #ef6360;
+  border-radius: 8px;
+  padding: 7px 9px;
+  cursor: pointer;
+}
+.review-key-item:active {
+  background: rgba(247, 198, 49, 0.12);
+}
+.review-key-item.sev-mistake {
+  border-left-color: var(--gold);
+}
+.review-key-meta { min-width: 0; flex: 1; }
+.review-key-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: #ffffff;
+}
+.review-key-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 1px;
+  line-height: 1.3;
+}
+.review-key-drop {
+  font-size: 11px;
+  font-weight: 800;
+  color: #ff9c9a;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
 /* Multi-Line Engine Display in Review */
 .pv-row {
   display: flex;
