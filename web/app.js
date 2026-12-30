@@ -23,10 +23,10 @@
   }
 
   const THEMES = [
-    { id: 'emerald', name: 'Emerald', light: '#e7e1d1', dark: '#6f9268' },
+    { id: 'emerald', name: 'Classic', light: '#ebecd0', dark: '#739552' },
     { id: 'wood', name: 'Wood', light: '#f0d9b5', dark: '#b58863' },
-    { id: 'slate', name: 'Slate', light: '#cfd8e3', dark: '#586c82' },
-    { id: 'royal', name: 'Royal', light: '#e6ecf5', dark: '#4f73a3' }
+    { id: 'slate', name: 'Slate', light: '#dee3e6', dark: '#8ca2ad' },
+    { id: 'royal', name: 'Royal', light: '#eaf0f8', dark: '#5479ab' }
   ];
 
   // App state
@@ -45,12 +45,13 @@
   let puzzleStreak = 0;
   let puzzleSolved = false;
   let deferredInstallPrompt = null;
-  let currentVersion = '2.0.0';
+  let currentVersion = '2.1.0';
   let waitingWorker = null;
 
   let settings = {
     studyMode: true,
     grading: true,
+    vision: false,
     sound: true,
     legalDots: true,
     theme: 'emerald',
@@ -149,13 +150,112 @@
     return viewIndex === -1 || viewIndex === history.length - 1;
   }
 
+  function computeVisionSquares(s) {
+    const danger = new Set(); // current side hanging/attacked undefended
+    const targets = new Set(); // opponent hanging/attacked undefended
+    if (!settings.vision) return { danger, targets };
+
+    const activeMoves = E.legalMoves(s);
+    const enemyState = E.cloneState(s);
+    enemyState.turn = E.opp(s.turn);
+    const enemyMoves = E.legalMoves(enemyState);
+
+    const activeAttacks = new Set(activeMoves.map((m) => m.to));
+    const enemyAttacks = new Set(enemyMoves.map((m) => m.to));
+
+    for (let i = 0; i < 64; i++) {
+      const p = s.board[i];
+      if (!p || p.type === 'k') continue;
+      if (p.color === s.turn && enemyAttacks.has(i)) {
+        // Attacked by enemy
+        danger.add(i);
+      } else if (p.color !== s.turn && activeAttacks.has(i)) {
+        // Opponent piece we can capture right now
+        targets.add(i);
+      }
+    }
+    return { danger, targets };
+  }
+
+  function updatePlayerBars(s) {
+    const pieceSymbols = { p: '♟', n: '♞', b: '♝', r: '♜', q: '♛' };
+    const pieceVals = { p: 1, n: 3, b: 3, r: 5, q: 9 };
+    const startCounts = { p: 8, n: 2, b: 2, r: 2, q: 1 };
+
+    const countSide = (color) => {
+      const present = { p: 0, n: 0, b: 0, r: 0, q: 0 };
+      let mat = 0;
+      for (const p of s.board) {
+        if (p && p.color === color && pieceVals[p.type]) {
+          present[p.type]++;
+          mat += pieceVals[p.type];
+        }
+      }
+      return { present, mat };
+    };
+
+    const w = countSide('w');
+    const b = countSide('b');
+    const matDiff = w.mat - b.mat;
+
+    const capturedHtml = (capturedOfColor, lead) => {
+      const ref = capturedOfColor === 'w' ? w.present : b.present;
+      let str = '';
+      for (const t of ['q', 'r', 'b', 'n', 'p']) {
+        const missing = Math.max(0, startCounts[t] - ref[t]);
+        str += pieceSymbols[t].repeat(missing);
+      }
+      if (lead > 0) str += `<span class="material-lead">+${lead}</span>`;
+      return str;
+    };
+
+    const topColor = flipped ? 'w' : 'b';
+    const bottomColor = flipped ? 'b' : 'w';
+
+    const ratingMap = { beginner: 600, casual: 1000, club: 1400, strong: 1700 };
+    const botElo = ratingMap[settings.botLevel] || 1000;
+
+    if (tab === 'play' && settings.playerSide !== 'both') {
+      const topIsBot = topColor !== settings.playerSide;
+      $('topAvatar').textContent = topIsBot ? '🤖' : '🧑';
+      $('topName').textContent = topIsBot ? 'Coach Bot' : 'You';
+      $('topRating').textContent = topIsBot ? `(${botElo})` : (topColor === 'w' ? 'White' : 'Black');
+
+      $('bottomAvatar').textContent = topIsBot ? '🧑' : '🤖';
+      $('bottomName').textContent = topIsBot ? 'You' : 'Coach Bot';
+      $('bottomRating').textContent = topIsBot ? (bottomColor === 'w' ? 'White' : 'Black') : `(${botElo})`;
+    } else {
+      $('topAvatar').textContent = topColor === 'w' ? '♙' : '♟';
+      $('topName').textContent = topColor === 'w' ? 'White' : 'Black';
+      $('topRating').textContent = tab === 'puzzles' ? 'Puzzle' : 'Study';
+
+      $('bottomAvatar').textContent = bottomColor === 'w' ? '♙' : '♟';
+      $('bottomName').textContent = bottomColor === 'w' ? 'White' : 'Black';
+      $('bottomRating').textContent = tab === 'puzzles' ? 'Solver' : 'Study';
+    }
+
+    $('topCaptured').innerHTML = capturedHtml(bottomColor, topColor === 'w' ? matDiff : -matDiff);
+    $('bottomCaptured').innerHTML = capturedHtml(topColor, bottomColor === 'w' ? matDiff : -matDiff);
+
+    const topTurn = s.turn === topColor;
+    $('topAvatar').classList.toggle('active-turn', topTurn);
+    $('bottomAvatar').classList.toggle('active-turn', !topTurn);
+    $('topTurnChip').textContent = topTurn ? 'To Move' : 'Waiting';
+    $('topTurnChip').classList.toggle('live', topTurn);
+    $('bottomTurnChip').textContent = !topTurn ? 'Your Turn' : 'Waiting';
+    $('bottomTurnChip').classList.toggle('live', !topTurn);
+  }
+
   function renderBoard() {
     const grid = $('boardGrid');
     const s = displayedState();
     const legal = isLive() ? E.legalMoves(s) : [];
     const selectedLegal = selectedSq >= 0 ? legal.filter((m) => m.from === selectedSq) : [];
     const inCheckKing = E.isInCheck(s, s.turn) ? s.board.findIndex((p) => p && p.color === s.turn && p.type === 'k') : -1;
-    const shownLast = viewIndex >= 0 && history[viewIndex] ? history[viewIndex].move : lastMove;
+    const shownIdx = viewIndex >= 0 && viewIndex < history.length ? viewIndex : history.length - 1;
+    const shownEntry = shownIdx >= 0 ? history[shownIdx] : null;
+    const shownLast = shownEntry ? shownEntry.move : lastMove;
+    const vision = computeVisionSquares(s);
 
     let html = '';
     for (let vr = 0; vr < 8; vr++) {
@@ -169,12 +269,17 @@
         if (shownLast && (idx === shownLast.from || idx === shownLast.to)) cls.push('last-move');
         if (idx === selectedSq) cls.push('selected');
         if (idx === inCheckKing) cls.push('in-check');
+        if (vision.danger.has(idx)) cls.push('vision-danger');
+        else if (vision.targets.has(idx)) cls.push('vision-target');
 
         const isLegalTarget = settings.legalDots && selectedLegal.some((m) => m.to === idx);
         html += `<div class="${cls.join(' ')}" data-idx="${idx}">`;
         if (vc === 0) html += `<span class="coord-rank">${8 - r}</span>`;
         if (vr === 7) html += `<span class="coord-file">${'abcdefgh'[c]}</span>`;
         if (piece) html += pieceSvg(piece.color, piece.type);
+        if (settings.grading && shownEntry && shownEntry.grade && shownEntry.move.to === idx) {
+          html += `<span class="move-grade-badge ${shownEntry.grade.cls}">${shownEntry.grade.code}</span>`;
+        }
         if (isLegalTarget) {
           html += piece ? `<span class="legal-ring"></span>` : `<span class="legal-dot"></span>`;
         }
@@ -189,6 +294,7 @@
 
     renderArrows();
     updateStatusStrip(s);
+    updatePlayerBars(s);
     renderMoveChips();
   }
 
@@ -204,7 +310,7 @@
       const tC = flipped ? 7 - (a.to % 8) : (a.to % 8);
       const x1 = fC * 100 + 50, y1 = fR * 100 + 50;
       const x2 = tC * 100 + 50, y2 = tR * 100 + 50;
-      const color = a.color || 'rgba(46, 204, 113, 0.88)';
+      const color = a.color || 'rgba(129, 182, 76, 0.9)';
       defs += `<marker id="ah-${i}" markerWidth="4" markerHeight="4" refX="2.5" refY="2" orient="auto"><polygon points="0 0, 4 2, 0 4" fill="${color}"/></marker>`;
       const dx = x2 - x1, dy = y2 - y1;
       const len = Math.hypot(dx, dy) || 1;
@@ -224,10 +330,18 @@
     $('turnBadge').textContent = s.turn === 'w' ? 'White to move' : 'Black to move';
 
     const cp = latestAnalysis ? latestAnalysis.evalCp : E.evaluate(s);
-    $('evalChip').textContent = E.formatEval(cp);
+    const shortEval = Math.abs(cp) > 90000 ? 'M' : (Math.abs(cp) / 100).toFixed(1);
     const clamped = Math.max(-700, Math.min(700, cp));
     const pct = 50 + (clamped / 700) * 46;
-    $('evalBarFill').style.width = `${Math.max(4, Math.min(96, pct))}%`;
+    const clampedPct = Math.max(4, Math.min(96, pct));
+    $('evalFillWhite').style.height = `${clampedPct}%`;
+    if (cp >= 0) {
+      $('evalLabelBottom').textContent = shortEval;
+      $('evalLabelTop').textContent = '';
+    } else {
+      $('evalLabelTop').textContent = shortEval;
+      $('evalLabelBottom').textContent = '';
+    }
     $('fenInput').value = E.toFen(s);
   }
 
@@ -261,6 +375,21 @@
     };
     $('whiteAccVal').textContent = calc('w');
     $('blackAccVal').textContent = calc('b');
+
+    let best = 0, good = 0, inacc = 0, mistake = 0, blunder = 0;
+    for (const h of history) {
+      if (!h.grade) continue;
+      if (h.grade.cls === 'grade-best') best++;
+      else if (h.grade.cls === 'grade-good') good++;
+      else if (h.grade.cls === 'grade-inacc') inacc++;
+      else if (h.grade.cls === 'grade-mistake') mistake++;
+      else if (h.grade.cls === 'grade-blunder') blunder++;
+    }
+    $('cntBest').textContent = best;
+    $('cntGood').textContent = good;
+    $('cntInacc').textContent = inacc;
+    $('cntMistake').textContent = mistake;
+    $('cntBlunder').textContent = blunder;
   }
 
   function setCoachCard(badge, title, text, badgeCls = '') {
@@ -669,8 +798,56 @@
       renderBoard();
     });
 
+    const syncVisionUi = () => {
+      $('btnVisionToggle').classList.toggle('active', settings.vision);
+      $('btnVisionQuick').classList.toggle('active', settings.vision);
+      $('toggleVision').checked = settings.vision;
+    };
+
+    const toggleVisionMode = () => {
+      settings.vision = !settings.vision;
+      savePersisted();
+      syncVisionUi();
+      renderBoard();
+      if (settings.vision) {
+        setCoachCard('Vision ON', 'Tactical X-Ray Active', 'Red rings mark your attacked pieces. Gold rings mark enemy pieces you can capture right now.');
+      }
+    };
+
     $('btnFlip').addEventListener('click', () => { flipped = !flipped; renderBoard(); });
-    $('btnAnalyzeNow').addEventListener('click', () => runCoachScan(true));
+    $('btnVisionToggle').addEventListener('click', toggleVisionMode);
+    $('btnVisionQuick').addEventListener('click', toggleVisionMode);
+    $('btnJumpMistake').addEventListener('click', () => {
+      if (!history.length) { runCoachScan(true); return; }
+      let worstIdx = -1;
+      let worstLoss = 0;
+      history.forEach((h, i) => {
+        if (h.grade && h.grade.loss > worstLoss) {
+          worstLoss = h.grade.loss;
+          worstIdx = i;
+        }
+      });
+      if (worstIdx >= 0 && worstLoss > 55) {
+        viewIndex = worstIdx;
+        selectedSq = -1;
+        arrows = [];
+        const entry = history[worstIdx];
+        const better = E.analyze(entry.stateBefore, 2);
+        if (better.bestMove) {
+          arrows = [{ from: better.bestMove.from, to: better.bestMove.to, color: 'rgba(129, 182, 76, 0.92)' }];
+        }
+        setCoachCard(
+          `${entry.grade.code} ${entry.grade.label}`,
+          `Review ${entry.san}`,
+          `Better was ${better.tip.san || 'another move'}. ${better.tip.hint}`,
+          entry.grade.cls
+        );
+        renderBoard();
+      } else {
+        setCoachCard('★ Clean Game', 'No major mistakes yet!', 'Great vision! Keep pressing or run a hint for the next idea.', 'grade-best');
+        runCoachScan(true);
+      }
+    });
     $('btnReset').addEventListener('click', () => (tab === 'puzzles' ? loadPuzzle(puzzleIdx) : resetGame()));
     $('btnNewGameTop').addEventListener('click', () => (tab === 'puzzles' ? loadPuzzle(puzzleIdx + 1) : resetGame()));
 
@@ -681,7 +858,7 @@
     $('btnNextPuzzle').addEventListener('click', () => loadPuzzle(puzzleIdx + 1));
 
     $('botLevelSelect').value = settings.botLevel;
-    $('botLevelSelect').addEventListener('change', (e) => { settings.botLevel = e.target.value; savePersisted(); });
+    $('botLevelSelect').addEventListener('change', (e) => { settings.botLevel = e.target.value; savePersisted(); updatePlayerBars(displayedState()); });
 
     $('playerSideSelect').value = settings.playerSide;
     $('playerSideSelect').addEventListener('change', (e) => { settings.playerSide = e.target.value; savePersisted(); resetGame(); });
@@ -713,11 +890,14 @@
     $('toggleStudyMode').checked = settings.studyMode;
     $('toggleStudyMode').addEventListener('change', (e) => { settings.studyMode = e.target.checked; savePersisted(); });
     $('toggleGrading').checked = settings.grading;
-    $('toggleGrading').addEventListener('change', (e) => { settings.grading = e.target.checked; savePersisted(); });
+    $('toggleGrading').addEventListener('change', (e) => { settings.grading = e.target.checked; savePersisted(); renderBoard(); });
+    $('toggleVision').checked = settings.vision;
+    $('toggleVision').addEventListener('change', (e) => { settings.vision = e.target.checked; savePersisted(); syncVisionUi(); renderBoard(); });
     $('toggleSound').checked = settings.sound;
     $('toggleSound').addEventListener('change', (e) => { settings.sound = e.target.checked; savePersisted(); });
     $('toggleLegalDots').checked = settings.legalDots;
     $('toggleLegalDots').addEventListener('change', (e) => { settings.legalDots = e.target.checked; savePersisted(); renderBoard(); });
+    syncVisionUi();
 
     // Themes
     $('themeGrid').innerHTML = THEMES.map((t) =>

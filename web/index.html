@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#0d1218" />
+  <meta name="theme-color" content="#302e2b" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>ChessCoach Pro</title>
@@ -25,107 +25,159 @@
       </div>
       <div class="top-actions">
         <button id="btnInstallApp" class="pill-btn emerald hidden">Install</button>
-        <button id="btnNewGameTop" class="pill-btn">New</button>
+        <button id="btnNewGameTop" class="pill-btn emerald">New</button>
       </div>
     </header>
 
     <!-- Auto-update toast -->
     <div id="updateBanner" class="update-banner hidden">
-      <span id="updateBannerText">New coach update ready!</span>
-      <button id="btnApplyUpdate" class="pill-btn emerald">Update</button>
+      <span id="updateBannerText">Updating automatically...</span>
+      <button id="btnApplyUpdate" class="pill-btn emerald">Refresh</button>
     </div>
 
     <main class="main-content">
-      <!-- Board & Shared Coach Area -->
       <div id="boardWorkspace">
+        <!-- Opening & Vision toggle strip -->
         <div class="status-row">
           <div class="opening-chip" id="openingChip">Starting Position</div>
-          <div class="eval-chip" id="evalChip">+0.00</div>
+          <button class="vision-pill" id="btnVisionToggle">👁 Vision X-Ray</button>
         </div>
 
-        <section class="board-section">
-          <div class="eval-bar-wrap"><div class="eval-bar-fill" id="evalBarFill"></div></div>
+        <!-- Evolution 1: Top Opponent Bar -->
+        <div class="player-bar" id="topPlayerBar">
+          <div class="player-info">
+            <div class="player-avatar" id="topAvatar">🤖</div>
+            <div class="player-meta">
+              <div class="player-name-row">
+                <span id="topName">Coach Bot</span>
+                <span class="player-rating" id="topRating">(1000)</span>
+              </div>
+              <div class="captured-row" id="topCaptured"></div>
+            </div>
+          </div>
+          <div class="turn-chip" id="topTurnChip">Waiting</div>
+        </div>
+
+        <!-- Evolution 2: Vertical Eval Bar + Board -->
+        <section class="board-with-eval">
+          <div class="eval-bar-vertical" id="evalBarVert">
+            <div class="eval-score-label black-side" id="evalLabelTop"></div>
+            <div class="eval-fill-white" id="evalFillWhite"></div>
+            <div class="eval-score-label white-side" id="evalLabelBottom">0.0</div>
+          </div>
           <div class="board-frame" id="boardFrame">
             <div class="board-grid" id="boardGrid"></div>
             <svg class="arrows-svg" id="arrowsSvg" viewBox="0 0 800 800"></svg>
           </div>
         </section>
 
-        <!-- Coach Feedback Card -->
-        <section class="card" id="coachCard">
-          <div class="coach-head">
-            <span class="coach-badge" id="coachBadge">Coach Ready</span>
-            <span class="mono" id="turnBadge">White to move</span>
+        <!-- Evolution 1: Bottom Player Bar -->
+        <div class="player-bar" id="bottomPlayerBar">
+          <div class="player-info">
+            <div class="player-avatar active-turn" id="bottomAvatar">🧑</div>
+            <div class="player-meta">
+              <div class="player-name-row">
+                <span id="bottomName">You</span>
+                <span class="player-rating" id="bottomRating">White</span>
+              </div>
+              <div class="captured-row" id="bottomCaptured"></div>
+            </div>
           </div>
-          <div class="coach-title" id="coachTitle">Tap a piece to start playing</div>
-          <div class="coach-text" id="coachText">Every move you make gets instant feedback, accuracy grading, and concept-first coaching hints.</div>
+          <div class="turn-chip live" id="bottomTurnChip">Your Turn</div>
+        </div>
+
+        <!-- Evolution 3: Coach Avatar Speech Bubble -->
+        <section class="card" id="coachCard">
+          <div class="coach-bubble-wrap">
+            <div class="coach-avatar">🎓</div>
+            <div class="coach-speech">
+              <div class="coach-head">
+                <span class="coach-badge" id="coachBadge">Coach</span>
+                <span class="mono" id="turnBadge">White to move</span>
+              </div>
+              <div class="coach-title" id="coachTitle">Tap a piece to start!</div>
+              <div class="coach-text" id="coachText">Play a move and I'll grade it live with icons right on the board, plus Vision X-Ray alerts.</div>
+            </div>
+          </div>
           <div class="coach-actions" id="coachActions">
             <button class="btn primary" id="btnHint">💡 Hint</button>
-            <button class="btn gold" id="btnReveal">👁 Reveal Arrow</button>
-            <button class="btn" id="btnBestMove">⚡ Best Move</button>
+            <button class="btn gold" id="btnReveal">➜ Arrow</button>
+            <button class="btn" id="btnBestMove">⚡ Best</button>
           </div>
         </section>
 
-        <!-- Quick Controls -->
+        <!-- Quick Controls Bar -->
         <section class="quick-controls" id="quickControls">
           <button class="icon-btn" id="btnUndo">↶ Undo</button>
           <button class="icon-btn" id="btnFlip">⇅ Flip</button>
-          <button class="icon-btn" id="btnAnalyzeNow">🧠 Scan</button>
+          <button class="icon-btn" id="btnVisionQuick">👁 Vision</button>
+          <button class="icon-btn" id="btnJumpMistake">⚠ Review</button>
           <button class="icon-btn" id="btnReset">↺ Reset</button>
         </section>
 
         <!-- Move History Strip -->
         <div class="moves-scroll" id="movesScroll"></div>
 
-        <!-- Accuracy & Stats Card (Play tab) -->
+        <!-- Evolution 5: Game Review Breakdown Card -->
         <section class="card" id="playStatsCard">
           <div class="stats-grid">
             <div class="stat-box">
-              <div class="stat-label">WHITE ACCURACY</div>
-              <div class="stat-value" id="whiteAccVal">—</div>
+              <span class="stat-label">WHITE ACC</span>
+              <span class="stat-value" id="whiteAccVal">—</span>
             </div>
             <div class="stat-box">
-              <div class="stat-label">BLACK ACCURACY</div>
-              <div class="stat-value" id="blackAccVal">—</div>
+              <span class="stat-label">BLACK ACC</span>
+              <span class="stat-value" id="blackAccVal">—</span>
             </div>
           </div>
-          <div class="field">
-            <label for="botLevelSelect">Coach Bot Strength</label>
-            <select id="botLevelSelect">
-              <option value="beginner">Beginner (~600 ELO)</option>
-              <option value="casual" selected>Casual (~1000 ELO)</option>
-              <option value="club">Club (~1400 ELO)</option>
-              <option value="strong">Strong (~1700 ELO)</option>
-            </select>
+
+          <div class="review-counts">
+            <div class="rc-pill"><div class="rc-num rc-best" id="cntBest">0</div><div class="rc-lbl">★ Best</div></div>
+            <div class="rc-pill"><div class="rc-num rc-good" id="cntGood">0</div><div class="rc-lbl">✓ Good</div></div>
+            <div class="rc-pill"><div class="rc-num rc-inacc" id="cntInacc">0</div><div class="rc-lbl">?! Inacc</div></div>
+            <div class="rc-pill"><div class="rc-num rc-mistake" id="cntMistake">0</div><div class="rc-lbl">? Mistake</div></div>
+            <div class="rc-pill"><div class="rc-num rc-blunder" id="cntBlunder">0</div><div class="rc-lbl">?? Blunder</div></div>
           </div>
-          <div class="field">
-            <label for="playerSideSelect">Play As</label>
-            <select id="playerSideSelect">
-              <option value="w" selected>White</option>
-              <option value="b">Black</option>
-              <option value="both">Pass &amp; Play (2 Players)</option>
-            </select>
+
+          <div class="stats-grid" style="margin-top:8px;">
+            <div class="field" style="margin-top:0;">
+              <label for="botLevelSelect">Coach Bot</label>
+              <select id="botLevelSelect">
+                <option value="beginner">Beginner (600)</option>
+                <option value="casual" selected>Casual (1000)</option>
+                <option value="club">Club (1400)</option>
+                <option value="strong">Strong (1700)</option>
+              </select>
+            </div>
+            <div class="field" style="margin-top:0;">
+              <label for="playerSideSelect">Play As</label>
+              <select id="playerSideSelect">
+                <option value="w" selected>White</option>
+                <option value="b">Black</option>
+                <option value="both">2 Players</option>
+              </select>
+            </div>
           </div>
         </section>
 
-        <!-- Puzzle Controls Card (Puzzles tab) -->
+        <!-- Puzzle Controls Card -->
         <section class="card hidden" id="puzzleCard">
           <div class="coach-head">
             <span class="coach-badge" id="puzzleThemeBadge">Mate in 1</span>
             <span class="mono" id="puzzleStreakBadge">Streak: 0 🔥</span>
           </div>
-          <div class="coach-title" id="puzzleTitle">Puzzle</div>
-          <div class="coach-text" id="puzzleStatus">Find the winning move on the board!</div>
+          <div class="card-title-light" id="puzzleTitle" style="margin-top:6px;">Puzzle</div>
+          <div class="card-text-light" id="puzzleStatus">Find the winning move on the board!</div>
           <div class="coach-actions">
             <button class="btn gold" id="btnPuzzleHint">💡 Clue</button>
             <button class="btn primary" id="btnNextPuzzle">Next Puzzle →</button>
           </div>
         </section>
 
-        <!-- Analyze FEN Tools Card (Analyze tab) -->
+        <!-- Analyze FEN Tools Card -->
         <section class="card hidden" id="analyzeCard">
-          <div class="coach-title">Position Analyzer &amp; FEN Import</div>
-          <div class="coach-text">Paste any FEN from Chess.com, Lichess, or a game review to get instant multi-arrow coaching analysis.</div>
+          <div class="card-title-light">Position Analyzer &amp; FEN Import</div>
+          <div class="card-text-light">Paste any FEN from Chess.com or Lichess to inspect it with Vision X-Ray and multi-arrow engine hints.</div>
           <div class="field">
             <label for="fenInput">Board FEN</label>
             <input id="fenInput" type="text" placeholder="Paste FEN string..." />
@@ -140,15 +192,19 @@
 
       <!-- Settings Tab -->
       <section class="card hidden" id="settingsView">
-        <div class="coach-title">Coach &amp; App Settings</div>
+        <div class="card-title-light">Coach &amp; App Settings</div>
 
         <div class="toggle-row">
           <span>Study Mode (concept before arrow)</span>
           <input type="checkbox" id="toggleStudyMode" checked />
         </div>
         <div class="toggle-row">
-          <span>Move Grading after every turn</span>
+          <span>On-board Move Grade Badges</span>
           <input type="checkbox" id="toggleGrading" checked />
+        </div>
+        <div class="toggle-row">
+          <span>Vision X-Ray (hanging pieces)</span>
+          <input type="checkbox" id="toggleVision" />
         </div>
         <div class="toggle-row">
           <span>Sound Effects</span>
@@ -167,14 +223,14 @@
         <div class="card" style="margin-top:14px; background: var(--surface-2);">
           <div class="coach-head">
             <span class="coach-badge grade-best">Auto-Update</span>
-            <span class="mono" id="settingsVersionText">v2.0.0</span>
+            <span class="mono" id="settingsVersionText">v2.1.0</span>
           </div>
-          <div class="coach-text" id="settingsUpdateStatus">
-            Your app updates automatically from GitHub Pages every time a new improvement is pushed.
+          <div class="card-text-light" id="settingsUpdateStatus">
+            Your app updates automatically with zero tapping whenever a new improvement is pushed.
           </div>
           <div class="coach-actions">
-            <button class="btn primary" id="btnCheckUpdates">Check for Updates</button>
-            <button class="btn" id="btnInstallSettings">Add to Home Screen</button>
+            <button class="btn primary" id="btnCheckUpdates">Check Updates</button>
+            <button class="btn" id="btnInstallSettings">Add to Home</button>
           </div>
         </div>
       </section>
@@ -204,7 +260,7 @@
   <!-- Promotion Modal -->
   <div id="promoModal" class="modal-backdrop hidden">
     <div class="modal">
-      <div class="coach-title">Promote Pawn</div>
+      <div class="card-title-light">Promote Pawn</div>
       <div class="promo-grid" id="promoGrid"></div>
     </div>
   </div>
@@ -213,8 +269,8 @@
   <div id="gameOverModal" class="modal-backdrop hidden">
     <div class="modal">
       <div class="coach-badge grade-best" id="gameOverBadge">Game Over</div>
-      <div class="coach-title" id="gameOverTitle" style="margin-top:10px; font-size:20px;">Checkmate!</div>
-      <div class="coach-text" id="gameOverText" style="margin-top:6px;"></div>
+      <div class="card-title-light" id="gameOverTitle" style="margin-top:10px; font-size:20px;">Checkmate!</div>
+      <div class="card-text-light" id="gameOverText" style="margin-top:6px;"></div>
       <div class="coach-actions" style="margin-top:14px;">
         <button class="btn primary" id="btnGameOverNew">Play Again</button>
         <button class="btn" id="btnGameOverClose">Review Board</button>
