@@ -190,6 +190,45 @@
         </section>
       </div>
 
+      <!-- Adaptive Coach Brain Tab -->
+      <section id="coachView" class="hidden" style="display:flex; flex-direction:column; gap:10px;">
+        <div class="elo-hero">
+          <div>
+            <div class="stat-label" id="coachStatusLabel">ESTIMATED RATING</div>
+            <div class="elo-big" id="coachEloVal">900</div>
+            <div class="card-text-light" id="coachCalibrationText" style="margin-top:4px;">Play moves or solve puzzles to calibrate.</div>
+          </div>
+          <button class="pill-btn emerald" id="btnStartPlacement">Diagnose Me</button>
+        </div>
+
+        <div class="card">
+          <div class="card-title-light">Your 5-Skill Profile</div>
+          <div class="skill-list" id="skillBarsList"></div>
+        </div>
+
+        <div class="card">
+          <div class="coach-head">
+            <span class="coach-badge grade-inacc" id="planFocusBadge">Your Focus</span>
+            <span class="mono" id="planHabitCount">0 tracked</span>
+          </div>
+          <div class="card-title-light" id="planTitle" style="margin-top:6px;">Start Training</div>
+          <div class="card-text-light" id="planBody">Play a quick game or finish 5 puzzles so I can detect your real habits and build your personal plan.</div>
+          <div class="coach-actions">
+            <button class="btn primary" id="btnTrainWeakness">🎯 Train Weak Spot</button>
+            <button class="btn" id="btnResetProfile">↺ Reset Profile</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="coach-head">
+            <span class="card-title-light">My Mistakes Vault</span>
+            <span class="mono" id="mistakesCountLabel">0 saved</span>
+          </div>
+          <div class="card-text-light">Every mistake from your games lands here so you can replay it until you master it.</div>
+          <div id="mistakesList"></div>
+        </div>
+      </section>
+
       <!-- Settings Tab -->
       <section class="card hidden" id="settingsView">
         <div class="card-title-light">Coach &amp; App Settings</div>
@@ -223,7 +262,7 @@
         <div class="card" style="margin-top:14px; background: var(--surface-2);">
           <div class="coach-head">
             <span class="coach-badge grade-best">Auto-Update</span>
-            <span class="mono" id="settingsVersionText">v2.1.0</span>
+            <span class="mono" id="settingsVersionText">v2.2.0</span>
           </div>
           <div class="card-text-light" id="settingsUpdateStatus">
             Your app updates automatically with zero tapping whenever a new improvement is pushed.
@@ -241,6 +280,10 @@
       <button class="nav-item active" data-tab="play">
         <span class="nav-icon">♟️</span>
         <span>Play</span>
+      </button>
+      <button class="nav-item" data-tab="coach">
+        <span class="nav-icon">🎯</span>
+        <span>Coach</span>
       </button>
       <button class="nav-item" data-tab="analyze">
         <span class="nav-icon">🧠</span>
@@ -279,6 +322,7 @@
   </div>
 
   <script src="./chess-engine.js"></script>
+  <script src="./coach-brain.js"></script>
   <script src="./puzzles.js"></script>
   <script src="./app.js"></script>
 </body>

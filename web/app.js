@@ -472,13 +472,16 @@
     const san = E.toSan(state, move);
     const isCap = !!state.board[move.to] || !!move.ep;
 
-    // Fast pre-eval for move grading
+    // Fast pre-eval for move grading + Adaptive Coach Brain habit tracking
     let grade = null;
     if (settings.grading && !isBot) {
-      const beforeEval = E.analyze(state, 2).evalCp;
+      const beforeAnalysis = E.analyze(state, 2);
       const afterState = E.applyMoveRaw(state, move);
       const afterEval = E.analyze(afterState, 1).evalCp;
-      grade = E.gradeMove(beforeEval, afterEval, state.turn);
+      grade = E.gradeMove(beforeAnalysis.evalCp, afterEval, state.turn);
+      if (window.CoachBrain) {
+        window.CoachBrain.recordPlayerMove(beforeState, move, san, grade, beforeAnalysis, E);
+      }
     }
 
     state = E.applyMoveRaw(state, move);
@@ -597,18 +600,74 @@
     renderBoard();
   }
 
+  let activeMistakeReplay = null;
+
+  function loadMistakeReplay(mistake) {
+    activeMistakeReplay = mistake;
+    tab = 'puzzles';
+    document.querySelectorAll('.nav-item').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.tab === 'puzzles');
+    });
+    $('boardWorkspace').classList.remove('hidden');
+    $('coachView').classList.add('hidden');
+    $('settingsView').classList.add('hidden');
+    $('playStatsCard').classList.add('hidden');
+    $('analyzeCard').classList.add('hidden');
+    $('puzzleCard').classList.remove('hidden');
+
+    puzzleSolved = false;
+    state = E.parseFen(mistake.fen);
+    history = [];
+    viewIndex = -1;
+    selectedSq = -1;
+    lastMove = null;
+    arrows = [];
+    flipped = state.turn === 'b';
+    $('puzzleThemeBadge').textContent = `Mistake Replay • ${mistake.categoryLabel}`;
+    $('puzzleStreakBadge').textContent = `You played: ${mistake.playedSan}`;
+    $('puzzleTitle').textContent = 'Fix Your Mistake';
+    $('puzzleStatus').textContent = `Can you find the stronger move than ${mistake.playedSan}?`;
+    setCoachCard('Replay', 'Fix your real game move', mistake.reason, 'grade-mistake');
+    renderBoard();
+  }
+
   function handlePuzzleMove(move) {
     if (puzzleSolved) return;
-    const p = PUZZLES[puzzleIdx];
     const uci = E.toUci(move);
+
+    if (activeMistakeReplay) {
+      if (uci === activeMistakeReplay.bestUci) {
+        puzzleSolved = true;
+        state = E.applyMoveRaw(state, move);
+        lastMove = move;
+        selectedSq = -1;
+        arrows = [{ from: move.from, to: move.to, color: 'rgba(129, 182, 76, 0.92)' }];
+        playSound('win');
+        window.CoachBrain?.markMistakeMastered(activeMistakeReplay.id);
+        $('puzzleStatus').textContent = `✅ Mastered! ${activeMistakeReplay.bestSan} fixes it. ${activeMistakeReplay.reason}`;
+        setCoachCard('★ Mastered', 'Mistake Fixed!', activeMistakeReplay.reason, 'grade-best');
+        activeMistakeReplay = null;
+        renderBoard();
+      } else {
+        selectedSq = -1;
+        playSound('error');
+        $('puzzleStatus').textContent = `Not quite! Hint: ${activeMistakeReplay.reason}`;
+        setCoachCard('Try Again', 'Keep looking', activeMistakeReplay.reason, 'grade-inacc');
+        renderBoard();
+      }
+      return;
+    }
+
+    const p = PUZZLES[puzzleIdx];
     if (p.solution.includes(uci)) {
       puzzleSolved = true;
       puzzleStreak += 1;
       state = E.applyMoveRaw(state, move);
       lastMove = move;
       selectedSq = -1;
-      arrows = [{ from: move.from, to: move.to, color: 'rgba(46, 204, 113, 0.92)' }];
+      arrows = [{ from: move.from, to: move.to, color: 'rgba(129, 182, 76, 0.92)' }];
       playSound('win');
+      window.CoachBrain?.recordPuzzleResult(true, p.theme);
       $('puzzleStreakBadge').textContent = `Streak: ${puzzleStreak} 🔥`;
       $('puzzleStatus').textContent = '✅ Solved! ' + p.explanation;
       setCoachCard('★ Solved', 'Great tactic!', p.explanation, 'grade-best');
@@ -618,6 +677,7 @@
       puzzleStreak = 0;
       selectedSq = -1;
       playSound('error');
+      window.CoachBrain?.recordPuzzleResult(false, p.theme);
       $('puzzleStreakBadge').textContent = `Streak: 0`;
       $('puzzleStatus').textContent = 'Not quite! Look again or tap Clue.';
       setCoachCard('Try Again', 'Not the best move', p.hint, 'grade-inacc');
@@ -626,19 +686,86 @@
     }
   }
 
+  function renderCoachDashboard() {
+    const B = window.CoachBrain;
+    if (!B) return;
+    const p = B.load();
+    $('coachEloVal').textContent = p.elo;
+    $('coachStatusLabel').textContent = p.calibrated ? 'ESTIMATED RATING' : 'CALIBRATING RATING';
+    $('coachCalibrationText').textContent = p.calibrated
+      ? `${p.movesAnalyzed} moves & ${p.placementDone} puzzles analyzed`
+      : `Diagnostic progress: ${Math.min(5, p.placementDone)}/5 puzzles`;
+
+    const labels = [
+      ['tactics', 'Tactics'],
+      ['opening', 'Openings'],
+      ['defense', 'Defense'],
+      ['endgame', 'Endgame'],
+      ['accuracy', 'Accuracy']
+    ];
+    $('skillBarsList').innerHTML = labels.map(([k, lbl]) => {
+      const val = p.skills[k] || 50;
+      const cls = val < 42 ? 'low' : val < 68 ? 'mid' : '';
+      return `<div class="skill-row">
+        <div class="skill-head"><span>${lbl}</span><span>${val}/100</span></div>
+        <div class="skill-track"><div class="skill-fill ${cls}" style="width:${val}%"></div></div>
+      </div>`;
+    }).join('');
+
+    const weakest = B.getWeakestArea(p);
+    const habit = B.getTopHabit(p);
+    $('planFocusBadge').textContent = habit ? `Habit: ${habit.label}` : `Focus: ${weakest.title}`;
+    $('planHabitCount').textContent = habit ? `${habit.count}x seen` : `${p.movesAnalyzed} moves`;
+    $('planTitle').textContent = weakest.title;
+    $('planBody').textContent = habit ? `${habit.advice} ${weakest.plan}` : weakest.plan;
+
+    // Tune bot recommendation to player's level
+    const rec = B.recommendedBotLevel(p);
+    if (settings.botLevel !== rec && p.calibrated) {
+      $('botLevelSelect').value = rec;
+    }
+
+    $('mistakesCountLabel').textContent = `${p.mistakes.length} saved`;
+    const list = $('mistakesList');
+    if (!p.mistakes.length) {
+      list.innerHTML = `<div class="card-text-light" style="margin-top:8px; font-style:italic;">No mistakes saved yet — play a game against Coach Bot and I'll catch every blunder for you!</div>`;
+    } else {
+      list.innerHTML = p.mistakes.slice(0, 8).map((m) => `
+        <div class="mistake-item ${m.mastered ? 'mastered' : ''}">
+          <div class="mistake-meta">
+            <div class="mistake-title">${m.mastered ? '✅ ' : '⚠ '}${m.categoryLabel} (${m.playedSan})</div>
+            <div class="mistake-sub">${m.reason}</div>
+          </div>
+          <button class="pill-btn ${m.mastered ? '' : 'emerald'}" data-mid="${m.id}">${m.mastered ? 'Replay' : 'Fix'}</button>
+        </div>
+      `).join('');
+      list.querySelectorAll('button[data-mid]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const item = p.mistakes.find((x) => x.id === btn.dataset.mid);
+          if (item) loadMistakeReplay(item);
+        });
+      });
+    }
+  }
+
   function switchTab(nextTab) {
     tab = nextTab;
+    activeMistakeReplay = null;
     document.querySelectorAll('.nav-item').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.tab === nextTab);
     });
     const isSettings = nextTab === 'settings';
-    $('boardWorkspace').classList.toggle('hidden', isSettings);
+    const isCoach = nextTab === 'coach';
+    $('boardWorkspace').classList.toggle('hidden', isSettings || isCoach);
+    $('coachView').classList.toggle('hidden', !isCoach);
     $('settingsView').classList.toggle('hidden', !isSettings);
     $('playStatsCard').classList.toggle('hidden', nextTab !== 'play');
     $('puzzleCard').classList.toggle('hidden', nextTab !== 'puzzles');
     $('analyzeCard').classList.toggle('hidden', nextTab !== 'analyze');
 
-    if (nextTab === 'puzzles') {
+    if (isCoach) {
+      renderCoachDashboard();
+    } else if (nextTab === 'puzzles') {
       loadPuzzle(puzzleIdx);
     } else if (nextTab === 'analyze') {
       renderBoard();
@@ -921,6 +1048,33 @@
 
     $('btnGameOverNew').addEventListener('click', () => { $('gameOverModal').classList.add('hidden'); resetGame(); });
     $('btnGameOverClose').addEventListener('click', () => $('gameOverModal').classList.add('hidden'));
+
+    $('btnStartPlacement')?.addEventListener('click', () => {
+      switchTab('puzzles');
+      loadPuzzle(0);
+      setCoachCard('Diagnostic', 'Placement Test (1/5)', 'Solve 5 quick puzzles so I can map your rating and weakest skills!');
+    });
+
+    $('btnTrainWeakness')?.addEventListener('click', () => {
+      const B = window.CoachBrain;
+      if (!B) { switchTab('puzzles'); return; }
+      const p = B.load();
+      const unmastered = p.mistakes.find((m) => !m.mastered);
+      if (unmastered) {
+        loadMistakeReplay(unmastered);
+      } else {
+        const rec = B.recommendedBotLevel(p);
+        settings.botLevel = rec;
+        savePersisted();
+        $('botLevelSelect').value = rec;
+        switchTab('puzzles');
+      }
+    });
+
+    $('btnResetProfile')?.addEventListener('click', () => {
+      window.CoachBrain?.resetProfile();
+      renderCoachDashboard();
+    });
 
     // Install to Home Screen prompt
     window.addEventListener('beforeinstallprompt', (e) => {

@@ -755,7 +755,7 @@ html, body {
 .theme-preview { display: grid; grid-template-columns: 1fr 1fr; height: 26px; }
 .theme-name { font-size: 10.5px; text-align: center; padding: 4px 2px; font-weight: 700; color: var(--text-dim); }
 
-/* Bottom navigation */
+/* Bottom navigation (5 tabs: Play, Coach, Analyze, Puzzles, Settings) */
 .bottom-nav {
   position: fixed;
   bottom: 0;
@@ -764,11 +764,102 @@ html, body {
   width: 100%;
   max-width: 520px;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   background: #211f1c;
   border-top: 1px solid var(--border);
-  padding: 6px 4px calc(6px + var(--safe-bottom));
+  padding: 6px 2px calc(6px + var(--safe-bottom));
   z-index: 50;
+}
+
+/* Adaptive Coach Brain Dashboard */
+.elo-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: linear-gradient(135deg, #2d3e22, #262421);
+  border: 1px solid rgba(129, 182, 76, 0.55);
+  border-radius: 12px;
+  padding: 14px;
+}
+
+.elo-big {
+  font-size: 32px;
+  font-weight: 900;
+  line-height: 1;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+.skill-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-top: 10px;
+}
+
+.skill-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.skill-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-dim);
+}
+
+.skill-track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.skill-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--emerald);
+  transition: width 350ms ease;
+}
+
+.skill-fill.low { background: var(--danger); }
+.skill-fill.mid { background: var(--gold); }
+
+.mistake-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 9px 10px;
+  margin-top: 7px;
+}
+
+.mistake-item.mastered {
+  opacity: 0.65;
+  border-color: rgba(129, 182, 76, 0.45);
+}
+
+.mistake-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.mistake-title {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.mistake-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
 }
 
 .nav-item {

@@ -4,6 +4,7 @@ const CORE_ASSETS = [
   './index.html',
   './styles.css',
   './chess-engine.js',
+  './coach-brain.js',
   './puzzles.js',
   './app.js',
   './icon.svg',
