@@ -1127,3 +1127,80 @@ html, body {
 }
 
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; color: var(--text-muted); }
+
+/* Realistic Human Voice Coach v4.0 */
+.voice-ask-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.voice-chip-btn {
+  border: 1px solid rgba(129, 182, 76, 0.45);
+  background: rgba(129, 182, 76, 0.14);
+  color: #cfe8b4;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 7px 4px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.voice-chip-btn:active { transform: scale(0.97); }
+.voice-chip-btn.speaking {
+  background: rgba(202, 52, 49, 0.25);
+  border-color: #ef6360;
+  color: #ffb0ae;
+}
+
+.voice-btn-inline {
+  border: none;
+  background: #e9f2de;
+  color: #355e1e;
+  font-size: 10.5px;
+  font-weight: 900;
+  padding: 3px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.voice-btn-inline.speaking {
+  background: #ffe0df;
+  color: #a3201d;
+  animation: pulseLow 0.85s infinite alternate;
+}
+
+.coach-avatar.speaking {
+  box-shadow: 0 0 0 4px rgba(129, 182, 76, 0.42);
+  animation: voiceGlow 0.9s ease-in-out infinite alternate;
+}
+
+@keyframes voiceGlow {
+  from { box-shadow: 0 0 0 2px rgba(129, 182, 76, 0.35); }
+  to { box-shadow: 0 0 0 6px rgba(129, 182, 76, 0.7); }
+}
+
+.voice-setup-link {
+  display: inline-block;
+  color: var(--emerald);
+  font-weight: 800;
+  text-decoration: none;
+  font-size: 12px;
+  margin-top: 4px;
+}
+
+.modal input[type="password"], .modal input[type="text"], .modal select {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 9px 11px;
+  font-size: 12.5px;
+  width: 100%;
+}
+

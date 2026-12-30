@@ -929,6 +929,10 @@
           setShowLineBar(beforeFen, res.before.pv);
         }
 
+        if (alert && window.VoiceCoach?.hasKey() && window.VoiceCoach.getPrefs().autoSpeak) {
+          runVoiceCoach('explain', `${san}: ${text}`, true);
+        }
+
         updateAccuracyStats();
         renderBoard();
       });
@@ -1880,6 +1884,151 @@
     };
     $('btnInstallApp').addEventListener('click', triggerInstall);
     $('btnInstallSettings').addEventListener('click', triggerInstall);
+
+    // --- Realistic Human Voice Coach v4.0 ---
+    const VC = window.VoiceCoach;
+    const syncVoiceStatusUi = () => {
+      if (!VC) return;
+      const ready = VC.hasKey();
+      const prefs = VC.getPrefs();
+      const persona = VC.PERSONAS[prefs.persona] || VC.PERSONAS.mentor;
+      $('voiceStatusLabel').textContent = ready ? `Active • ${persona.voice}` : 'Setup needed';
+      $('voiceApiKeyInput').value = VC.getApiKey();
+      $('voicePersonaSelect').value = prefs.persona;
+      $('voiceCustomIdInput').value = prefs.customVoiceId || '';
+      $('toggleVoiceAutoSpeak').checked = !!prefs.autoSpeak;
+      $('toggleVoiceStudio').checked = !!prefs.studioQuality;
+    };
+
+    const openVoiceModal = (msg = '') => {
+      syncVoiceStatusUi();
+      $('voiceModalFeedback').textContent = msg;
+      $('voiceSetupModal').classList.remove('hidden');
+    };
+
+    if (VC) {
+      VC.onSpeakingChange((active) => {
+        $('coachAvatar').classList.toggle('speaking', active);
+        $('btnCoachSpeakInline').classList.toggle('speaking', active);
+        $('btnCoachSpeakInline').textContent = active ? '■ Stop' : '🔊 Voice';
+        document.querySelectorAll('.voice-chip-btn').forEach((el) => el.classList.toggle('speaking', active));
+      });
+    }
+
+    $('btnOpenVoiceSetup').addEventListener('click', () => openVoiceModal());
+    $('btnCloseVoiceModal').addEventListener('click', () => $('voiceSetupModal').classList.add('hidden'));
+
+    const saveVoiceModalFields = () => {
+      if (!VC) return;
+      VC.setApiKey($('voiceApiKeyInput').value);
+      VC.savePrefs({
+        persona: $('voicePersonaSelect').value,
+        customVoiceId: $('voiceCustomIdInput').value.trim(),
+        autoSpeak: $('toggleVoiceAutoSpeak').checked,
+        studioQuality: $('toggleVoiceStudio').checked
+      });
+      syncVoiceStatusUi();
+    };
+
+    $('btnSaveVoiceKey').addEventListener('click', () => {
+      saveVoiceModalFields();
+      if (!VC?.hasKey()) {
+        $('voiceModalFeedback').textContent = 'Paste a valid Gemini API key from Google AI Studio first.';
+        return;
+      }
+      $('voiceModalFeedback').textContent = 'Saved on your phone! Tap Hear Sample to test.';
+      setTimeout(() => $('voiceSetupModal').classList.add('hidden'), 650);
+    });
+
+    const handleTestVoice = async (feedbackEl) => {
+      saveVoiceModalFields();
+      if (!VC?.hasKey()) { openVoiceModal('Paste your Gemini API key first to hear the real voice!'); return; }
+      if (feedbackEl) feedbackEl.textContent = 'Generating realistic human voice...';
+      try {
+        await VC.testVoiceSample();
+        if (feedbackEl) feedbackEl.textContent = 'Playing real Gemini 3.8 human voice!';
+      } catch (err) {
+        if (feedbackEl) feedbackEl.textContent = `Voice error: ${err.message}`;
+      }
+    };
+    $('btnTestVoiceSample').addEventListener('click', () => handleTestVoice($('voiceModalFeedback')));
+    $('btnSettingsTestVoice').addEventListener('click', () => handleTestVoice(null));
+
+    $('btnCoachSpeakInline').addEventListener('click', async () => {
+      if (!VC) return;
+      if (VC.isSpeaking()) { VC.stopAudio(); return; }
+      if (!VC.hasKey()) { openVoiceModal(); return; }
+      const txt = `${$('coachTitle').textContent}. ${$('coachText').textContent}`;
+      $('btnCoachSpeakInline').textContent = '...';
+      try {
+        await VC.speakText(txt);
+      } catch (err) {
+        $('btnCoachSpeakInline').textContent = '🔊 Voice';
+        setCoachCard('Voice Error', 'Could not speak', err.message, 'grade-inacc', true);
+      }
+    });
+
+    $('btnAskThink').addEventListener('click', () => runVoiceCoach('think'));
+    $('btnAskOpening').addEventListener('click', () => runVoiceCoach('opening'));
+    $('btnAskExplain').addEventListener('click', () => runVoiceCoach('explain'));
+
+    syncVoiceStatusUi();
+  }
+
+  async function runVoiceCoach(mode, alertText = '', silentIfMissing = false) {
+    const VC = window.VoiceCoach;
+    if (!VC) return;
+    if (VC.isSpeaking() && !silentIfMissing) { VC.stopAudio(); return; }
+    if (!VC.hasKey()) {
+      if (!silentIfMissing) {
+        $('voiceModalFeedback').textContent = 'Connect your free Gemini key once for real human voice coaching!';
+        $('voiceSetupModal').classList.remove('hidden');
+      }
+      return;
+    }
+
+    const s = displayedState();
+    const profile = B.load();
+    const weakest = B.getWeakestArea(profile);
+    const habit = B.getTopHabit(profile);
+    const hanging = E.hangingPieces(s, s.turn).map((h) => `${h.piece} on ${h.name}`).join(', ');
+    const recentMoves = history.slice(-6).map((h) => h.san).join(' ');
+    const opening = E.detectOpening(history.map((h) => h.uci));
+
+    if (!silentIfMissing) {
+      setCoachCard('Speaking', 'Coach is thinking...', 'Writing your personalized tip & recording realistic human voice...');
+    }
+
+    try {
+      const analysis = latestAnalysis || await workerCall('analyze', { fen: E.toFen(s), depth: 2, timeBudgetMs: 180 });
+      const spoken = await VC.coachSpeak({
+        mode,
+        opening,
+        turn: s.turn,
+        playerSide: settings.playerSide,
+        fen: E.toFen(s),
+        recentMoves,
+        evalText: analysis?.evalFormatted || E.formatEval(E.evaluate(s)),
+        bestSan: analysis?.tip?.san || '',
+        bestConcept: analysis?.tip?.title || '',
+        pvLine: analysis?.pvSan?.slice(0, 4).join(' ') || '',
+        threatText: currentThreat?.label || 'none urgent',
+        hangingText: hanging || 'none',
+        elo: profile.elo,
+        weakestSkill: weakest.title,
+        topHabit: habit ? `${habit.label} (${habit.count}x)` : 'none yet',
+        alertText: alertText || $('coachText').textContent
+      });
+      if (!silentIfMissing && spoken) {
+        const badgeLbl = mode === 'opening' ? 'Opening Coach' : mode === 'think' ? 'How to Think' : 'Voice Coach';
+        setCoachCard(badgeLbl, opening !== 'Starting Position' ? opening : 'Coach Advice', spoken, 'grade-best');
+        if (analysis?.pv?.length) setShowLineBar(E.toFen(s), analysis.pv);
+      }
+    } catch (err) {
+      if (!silentIfMissing) {
+        setCoachCard('Voice Error', 'Check API Key', err.message, 'grade-inacc', true);
+      }
+    }
   }
 
   // Boot

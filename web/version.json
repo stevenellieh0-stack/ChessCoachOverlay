@@ -1,6 +1,6 @@
 {
-  "version": "3.0.0",
-  "build": "v3-evolution",
-  "updatedAt": "2026-12-30T09:40:00Z",
-  "notes": "ChessCoach Pro v3.0: PeSTO TT/PV engine, Web Worker, Blunder Guard, Threat Arrows, Show Line, 28 puzzles, 8 openings, 8 endgames, Vision Speed, SM-2 Coach Brain & Post-Game Eval Graph."
+  "version": "4.0.0",
+  "build": "v4-voice-coach",
+  "updatedAt": "2026-12-30T10:00:00Z",
+  "notes": "ChessCoach Pro v4.0: Realistic Human Voice Coach powered by Gemini Helium + Gemini 3.8 TTS."
 }
