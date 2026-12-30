@@ -360,13 +360,23 @@
   }
 
   // Clocks & think timing
+  function getIncrementMs() {
+    if (settings.timerMode === 'blitz5p3' || settings.timerMode === 'rapid7p3') return 3000;
+    return 0;
+  }
+
   function resetClocks() {
     turnStartTs = Date.now();
-    if (settings.timerMode === 'blitz5') { clockWhiteMs = 300000; clockBlackMs = 300000; }
+    if (settings.timerMode === 'blitz5' || settings.timerMode === 'blitz5p3') { clockWhiteMs = 300000; clockBlackMs = 300000; }
+    else if (settings.timerMode === 'rapid7p3') { clockWhiteMs = 420000; clockBlackMs = 420000; }
     else if (settings.timerMode === 'rapid10') { clockWhiteMs = 600000; clockBlackMs = 600000; }
     else if (settings.timerMode === 'soft30') { clockWhiteMs = 30000; clockBlackMs = 30000; }
     else { clockWhiteMs = 0; clockBlackMs = 0; }
     updateClockDom();
+  }
+
+  function isCountdownClock() {
+    return settings.timerMode === 'blitz5' || settings.timerMode === 'blitz5p3' || settings.timerMode === 'rapid7p3' || settings.timerMode === 'rapid10';
   }
 
   function formatMs(ms, showTenths = false) {
@@ -423,7 +433,7 @@
     if (clockInterval) clearInterval(clockInterval);
     clockInterval = setInterval(() => {
       if (tab === 'play' && !gameEnded && isLive() && !botThinking && !pendingBlunderMove) {
-        if (settings.timerMode === 'blitz5' || settings.timerMode === 'rapid10') {
+        if (isCountdownClock()) {
           if (state.turn === 'w') clockWhiteMs = Math.max(0, clockWhiteMs - 100);
           else clockBlackMs = Math.max(0, clockBlackMs - 100);
           const activeMs = state.turn === 'w' ? clockWhiteMs : clockBlackMs;
@@ -722,10 +732,9 @@
     const show = tab === 'play' && ev && ev.active;
     bar.classList.toggle('hidden', !show);
     if (!show) return;
-    const gameNum = Math.min(ev.targetGames || 3, (ev.games?.length || 0) + 1);
-    const theme = EVAL_THEMES[gameNum - 1] || EVAL_THEMES[0];
-    $('evalGameTag').textContent = `EVAL ${gameNum}/3`;
-    $('evalThemeText').textContent = theme.label;
+    const cfg = B.getEvalGameConfig(p);
+    $('evalGameTag').textContent = `EVAL ${cfg.gameNum}/3`;
+    $('evalThemeText').textContent = `${cfg.short} • ${cfg.timerLabel}`;
     const dots = $('evalDots');
     if (dots) {
       dots.innerHTML = [0, 1, 2].map((i) => {
@@ -956,6 +965,11 @@
     skipNextSlide = false;
 
     state = E.applyMoveRaw(state, move);
+    const incMs = getIncrementMs();
+    if (incMs > 0 && tab === 'play') {
+      if (beforeState.turn === 'w') clockWhiteMs += incMs;
+      else clockBlackMs += incMs;
+    }
     const entry = { stateBefore: beforeState, move, san, uci, grade: null, evalCp: E.evaluate(state), moveTimeMs };
     history.push(entry);
     const pKey = E.positionKey(state);
@@ -1345,19 +1359,20 @@
 
     const p = B.load();
     const isEval = tab === 'play' && p.evaluation && p.evaluation.active;
-    const evalGameNum = isEval ? Math.min(3, (p.evaluation.games?.length || 0) + 1) : 0;
-    const evalTheme = isEval ? (EVAL_THEMES[evalGameNum - 1] || EVAL_THEMES[0]) : null;
-    if (isEval) {
-      setCoachCard(`Eval ${evalGameNum}/3`, evalTheme.short, `5-minute real game. Stay calm, play your best — no red spoiler lines.`);
+    const evalCfg = isEval ? B.getEvalGameConfig(p) : null;
+    if (isEval && evalCfg) {
+      setCoachCard(`Eval ${evalCfg.gameNum}/3`, `${evalCfg.short} • ${evalCfg.timerLabel}`, `I picked ${evalCfg.side === 'b' ? 'Black' : 'White'} and this clock so I can read your real game.`);
+    } else if (opts.session) {
+      setCoachCard(getCoachName(), opts.session.title, opts.session.subtitle);
     } else {
-      setCoachCard(getCoachName(), 'New Adaptive Game', 'No undo, no shortcuts, no red lines — I coach your real game live!');
+      setCoachCard(getCoachName(), 'Ready When You Are', 'Play your best — I track your speed, habits, and mentality live.');
     }
     renderBoard();
 
     if (opts.speakWelcome && window.VoiceCoach?.hasKey() && window.VoiceCoach.getPrefs().autoSpeak) {
       runVoiceCoach('welcome', '', true, '', {
-        evalGameNum,
-        evalTheme: evalTheme ? evalTheme.voice : ''
+        evalGameNum: evalCfg ? evalCfg.gameNum : 0,
+        evalTheme: evalCfg ? evalCfg.voice : (opts.session?.voiceGoal || '')
       });
     }
 
@@ -1800,35 +1815,34 @@
     }
   }
 
-  // Tab & UI Sync
+  // Tab & UI Sync (v6.0 pure AI Director mode)
   function syncNavUi() {
-    document.querySelectorAll('.nav-item').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.tab === tab);
-    });
-    const hideBoard = tab === 'settings' || tab === 'coach';
-    $('boardWorkspace').classList.toggle('hidden', hideBoard);
+    const inDrawer = tab === 'settings' || tab === 'coach';
+    $('boardWorkspace').classList.toggle('hidden', inDrawer);
     $('coachView').classList.toggle('hidden', tab !== 'coach');
     $('settingsView').classList.toggle('hidden', tab !== 'settings');
-    $('trainSegTabs').classList.toggle('hidden', tab !== 'train');
-    $('playStatsCard').classList.toggle('hidden', tab !== 'play');
+    $('drawerBackBar').classList.toggle('hidden', !inDrawer);
+    $('trainSegTabs').classList.add('hidden');
+    $('playStatsCard').classList.add('hidden');
     $('analyzeCard').classList.toggle('hidden', tab !== 'analyze');
     $('coachCard').classList.toggle('hidden', tab === 'train' && trainMode === 'vision');
-    $('movesScroll').classList.toggle('hidden', tab === 'train');
-    $('btnVisionToggle').classList.toggle('hidden', tab === 'play' || (tab === 'train' && trainMode === 'vision'));
+    $('movesScroll').classList.toggle('hidden', tab === 'train' || inDrawer);
+    $('btnVisionToggle').classList.add('hidden');
     $('btnResignGame').classList.toggle('hidden', !(tab === 'play' && history.length > 0 && !gameEnded));
+    const dCoach = $('btnDrawerCoachTab');
+    const dSett = $('btnDrawerSettingsTab');
+    if (dCoach) dCoach.classList.toggle('emerald', tab === 'coach');
+    if (dSett) dSett.classList.toggle('emerald', tab === 'settings');
     updateEvalProgressUi();
   }
 
   function syncTrainSubUi() {
-    document.querySelectorAll('.seg-btn').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.train === trainMode);
-    });
     $('puzzleCard').classList.toggle('hidden', !(tab === 'train' && trainMode === 'puzzles'));
     $('openingsCard').classList.toggle('hidden', !(tab === 'train' && trainMode === 'openings'));
     $('endgamesCard').classList.toggle('hidden', !(tab === 'train' && trainMode === 'endgames'));
     $('visionTrainerCard').classList.toggle('hidden', !(tab === 'train' && trainMode === 'vision'));
     $('coachCard').classList.toggle('hidden', tab === 'train' && trainMode === 'vision');
-    $('btnVisionToggle').classList.toggle('hidden', tab === 'play' || (tab === 'train' && trainMode === 'vision'));
+    $('btnVisionToggle').classList.add('hidden');
     if (trainMode !== 'vision') stopVisionDrill();
     else { arrows = []; currentThreat = null; latestAnalysis = null; setShowLineBar('', []); }
   }
@@ -1945,21 +1959,53 @@
     });
   }
 
+  let lastDirectorKind = '';
+  let previousPlayTab = 'play';
+
+  function launchDirectorSession(forcedLastKind = null) {
+    window.VoiceCoach?.unlockAudio?.();
+    const p = B.load();
+    const session = B.pickNextSession(p, forcedLastKind !== null ? forcedLastKind : lastDirectorKind);
+    lastDirectorKind = (session.kind === 'evalGame' || session.kind === 'game') ? 'game' : session.kind;
+    $('btnAiNextStep').classList.add('hidden');
+
+    if (session.kind === 'evalGame' || session.kind === 'game') {
+      settings.timerMode = session.timerMode;
+      settings.playerSide = session.side;
+      settings.threatArrow = false;
+      savePersisted();
+      if ($('timerModeSelect')) $('timerModeSelect').value = session.timerMode;
+      if ($('playerSideSelect')) $('playerSideSelect').value = session.side;
+      if ($('toggleThreat')) $('toggleThreat').checked = false;
+      tab = 'play';
+      syncNavUi();
+      syncTrainSubUi();
+      resetGame({ speakWelcome: true, session });
+    } else if (session.kind === 'mistake' && session.mistake) {
+      loadMistakeReplay(session.mistake);
+      setCoachCard(getCoachName(), session.title, session.subtitle);
+    } else if (session.kind === 'opening') {
+      tab = 'train'; trainMode = 'openings';
+      syncNavUi(); syncTrainSubUi();
+      renderOpeningsList();
+      startOpeningDrill(OPENINGS[p.gamesPlayed % OPENINGS.length]);
+    } else if (session.kind === 'endgame') {
+      tab = 'train'; trainMode = 'endgames';
+      syncNavUi(); syncTrainSubUi();
+      renderEndgamesList();
+      startEndgameDrill(ENDGAMES[p.gamesPlayed % ENDGAMES.length]);
+    } else {
+      tab = 'train'; trainMode = 'puzzles';
+      syncNavUi(); syncTrainSubUi();
+      loadPuzzle(B.pickNextPuzzle(p, PUZZLES, solvedPuzzleIds));
+    }
+  }
+
   function startEvaluationFlow() {
     window.VoiceCoach?.unlockAudio?.();
     B.startEvaluation();
-    settings.timerMode = 'blitz5';
-    settings.playerSide = 'w';
-    settings.threatArrow = false;
-    savePersisted();
-    $('timerModeSelect').value = 'blitz5';
-    $('playerSideSelect').value = 'w';
-    $('toggleThreat').checked = false;
     $('evalWelcomeScreen').classList.add('hidden');
-    tab = 'play';
-    syncNavUi();
-    syncTrainSubUi();
-    resetGame({ speakWelcome: true });
+    launchDirectorSession('');
   }
 
   function wireEvents() {
@@ -1968,9 +2014,18 @@
     document.addEventListener('pointerdown', unlockOnce, { once: true, passive: true });
     document.addEventListener('click', unlockOnce, { once: true, passive: true });
 
-    document.querySelectorAll('.nav-item').forEach((btn) => {
-      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    // Subtle single gear drawer navigation
+    $('btnOpenDrawer').addEventListener('click', () => {
+      if (tab !== 'coach' && tab !== 'settings') previousPlayTab = tab;
+      switchTab('coach');
     });
+    $('btnBackToCoach').addEventListener('click', () => {
+      switchTab(previousPlayTab || 'play');
+    });
+    $('btnDrawerCoachTab').addEventListener('click', () => switchTab('coach'));
+    $('btnDrawerSettingsTab').addEventListener('click', () => switchTab('settings'));
+    $('btnAiNextStep').addEventListener('click', () => launchDirectorSession());
+
     document.querySelectorAll('.seg-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         trainMode = btn.dataset.train;
@@ -1995,12 +2050,7 @@
       if (settings.vision) setCoachCard('X-Ray ON', settings.visionMode === 'hanging' ? 'True Hanging Pieces' : 'All Attacked Pieces', 'Red highlights your vulnerable pieces. Gold highlights enemy targets.');
     });
 
-    $('btnNewGameTop').addEventListener('click', () => {
-      window.VoiceCoach?.unlockAudio?.();
-      if (tab === 'train' && trainMode === 'puzzles') loadPuzzle(B.pickNextPuzzle(B.load(), PUZZLES, solvedPuzzleIds));
-      else if (tab === 'train' && trainMode === 'endgames' && activeEndgame) startEndgameDrill(activeEndgame);
-      else { switchTab('play'); resetGame({ speakWelcome: true }); }
-    });
+    $('btnNewGameTop').addEventListener('click', () => launchDirectorSession());
     $('btnResignGame').addEventListener('click', () => finishGame('loss', 'Resigned'));
 
     $('playerSideSelect').value = settings.playerSide;
@@ -2010,7 +2060,7 @@
       const hint = activeMistakeReplay ? activeMistakeReplay.reason : PUZZLES[puzzleIdx]?.hint;
       $('puzzleStatus').textContent = `💡 Clue: ${hint}`;
     });
-    $('btnNextPuzzle').addEventListener('click', () => loadPuzzle(B.pickNextPuzzle(B.load(), PUZZLES, solvedPuzzleIds)));
+    $('btnNextPuzzle').addEventListener('click', () => launchDirectorSession('puzzle'));
     $('btnStartVision').addEventListener('click', () => (visionRunning ? stopVisionDrill() : startVisionDrill()));
 
     $('btnLoadFen').addEventListener('click', () => {
@@ -2050,12 +2100,10 @@
       if (pend) commitMove(pend.move, false, pend.moveTimeMs);
     });
 
-    // Report modal actions
+    // Report modal actions — AI Director chooses next step automatically!
     $('btnGameOverNew').addEventListener('click', () => {
-      window.VoiceCoach?.unlockAudio?.();
       $('gameOverModal').classList.add('hidden');
-      switchTab('play');
-      resetGame({ speakWelcome: true });
+      launchDirectorSession();
     });
     $('btnGameOverClose').addEventListener('click', () => $('gameOverModal').classList.add('hidden'));
     $('btnReportDrill').addEventListener('click', () => {

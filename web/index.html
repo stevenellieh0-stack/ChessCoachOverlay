@@ -20,13 +20,18 @@
         <img src="./icon.svg" alt="ChessCoach" />
         <div>
           <div class="brand-title">ChessCoach Pro</div>
-          <div class="brand-sub" id="versionLabel">v5.0 • Live AI Coach</div>
+          <div class="brand-sub" id="versionLabel">v6.0 • AI Director</div>
         </div>
       </div>
       <div class="top-actions">
         <button id="btnInstallApp" class="pill-btn emerald hidden">Install</button>
         <button id="btnResignGame" class="pill-btn hidden">Resign</button>
-        <button id="btnNewGameTop" class="pill-btn emerald">New</button>
+        <button id="btnOpenDrawer" class="icon-gear-btn" title="Coach Profile &amp; Settings" aria-label="Settings">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>
+          </svg>
+        </button>
       </div>
     </header>
 
@@ -51,7 +56,7 @@
         <div class="eval-progress-bar hidden" id="evalProgressBar">
           <div class="eval-progress-left">
             <span class="eval-pill-tag" id="evalGameTag">EVAL 1/3</span>
-            <span class="eval-theme-text" id="evalThemeText">Opening &amp; Focus • 5:00</span>
+            <span class="eval-theme-text" id="evalThemeText">Baseline (White) • 10+0</span>
           </div>
           <div class="eval-dots" id="evalDots">
             <span class="eval-dot active"></span>
@@ -141,24 +146,25 @@
                 <button class="mini-link-btn" id="btnShowLine">▶ Show Line</button>
                 <span class="mono" id="showLinePreview"></span>
               </div>
+              <button class="btn primary hidden" id="btnAiNextStep" style="width:100%; margin-top:8px; padding:8px 10px;">▶ Next</button>
             </div>
           </div>
-          <div class="voice-ask-row" id="voiceAskRow">
+          <div class="voice-ask-row hidden" id="voiceAskRow">
             <button class="voice-chip-btn" id="btnAskThink">🧠 Guide me</button>
             <button class="voice-chip-btn" id="btnAskOpening">📖 Opening plan</button>
             <button class="voice-chip-btn" id="btnAskExplain">💡 What changed?</button>
           </div>
-          <div style="display:flex; gap:6px; margin-top:7px;" id="coachChatRow">
-            <input id="coachQuestionInput" type="text" placeholder="Ask Coach anything about your plan..." style="flex:1; background:var(--surface-2); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:8px 10px; font-size:12px;" />
-            <button class="pill-btn emerald" id="btnAskSend" style="padding:0 14px;">Ask</button>
+          <div style="display:flex; gap:6px; margin-top:8px;" id="coachChatRow">
+            <input id="coachQuestionInput" type="text" placeholder="Talk to Coach..." style="flex:1; background:var(--surface-2); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:9px 11px; font-size:12.5px;" />
+            <button class="pill-btn emerald" id="btnAskSend" style="padding:0 15px;">Ask</button>
           </div>
         </section>
 
         <!-- Clean Move History Strip (Play & Review) -->
         <div class="moves-scroll" id="movesScroll"></div>
 
-        <!-- Play Tab Live Stats & Real-Game Controls (NO Undo / Flip / Reset) -->
-        <section class="card" id="playStatsCard">
+        <!-- Play Tab Live Stats (hidden in pure AI Director mode; still updated for Game Over report) -->
+        <section class="card hidden" id="playStatsCard">
           <div class="stats-grid">
             <div class="stat-box">
               <span class="stat-label">WHITE ACC</span>
@@ -434,7 +440,7 @@
         <div class="card" style="background: var(--surface-2);">
           <div class="coach-head">
             <span class="coach-badge grade-best">Zero-Tap Auto-Update</span>
-            <span class="mono" id="settingsVersionText">v5.0.0</span>
+            <span class="mono" id="settingsVersionText">v6.0.0</span>
           </div>
           <div class="card-text-light" id="settingsUpdateStatus">
             Silently updates itself from GitHub Pages while preserving your live game.
@@ -447,29 +453,15 @@
       </section>
     </main>
 
-    <!-- Bottom Navigation -->
-    <nav class="bottom-nav">
-      <button class="nav-item active" data-tab="play">
-        <span class="nav-icon">♟️</span>
-        <span>Play</span>
-      </button>
-      <button class="nav-item" data-tab="coach">
-        <span class="nav-icon">🎯</span>
-        <span>Coach</span>
-      </button>
-      <button class="nav-item" data-tab="train">
-        <span class="nav-icon">🏋️</span>
-        <span>Train</span>
-      </button>
-      <button class="nav-item" data-tab="analyze">
-        <span class="nav-icon">🧠</span>
-        <span>Review</span>
-      </button>
-      <button class="nav-item" data-tab="settings">
-        <span class="nav-icon">⚙️</span>
-        <span>Settings</span>
-      </button>
+    <!-- Hidden drawer header bar when viewing Profile/Settings from the gear icon -->
+    <nav class="drawer-topbar hidden" id="drawerBackBar">
+      <button class="pill-btn emerald" id="btnBackToCoach">← Back to Coach</button>
+      <div style="display:flex; gap:6px;">
+        <button class="pill-btn" id="btnDrawerCoachTab">Progress</button>
+        <button class="pill-btn" id="btnDrawerSettingsTab">Settings</button>
+      </div>
     </nav>
+    <button id="btnNewGameTop" class="hidden" aria-hidden="true"></button>
   </div>
 
   <!-- Promotion Modal -->
@@ -578,10 +570,10 @@
             <line x1="12" x2="12" y1="19" y2="22"/>
           </svg>
         </div>
-        <div class="welcome-kicker">15-Minute Diagnostic Assessment</div>
-        <h1 class="welcome-title">Meet Your Personal<br/>Chess Coach</h1>
+        <div class="welcome-kicker">AI-Guided Calibration</div>
+        <h1 class="welcome-title">Let Me Learn<br/>How You Play</h1>
         <p class="welcome-sub">
-          Play <strong>3 real 5-minute games</strong>. No red lines, no hints, no shortcuts. I watch your speed, mentality, and strategy — then build your exact plan to get better.
+          No menus, no picking modes, no red lines. I choose your side and clock automatically — starting calm so I can read your <strong>real chess level</strong>, then testing you under pressure.
         </p>
       </div>
 
@@ -590,30 +582,30 @@
           <div class="welcome-step-num">1</div>
           <div style="flex:1; min-width:0;">
             <div class="welcome-step-title">
-              <span>Opening &amp; Focus</span>
-              <span class="welcome-step-time">5:00</span>
+              <span>Calm Baseline (White)</span>
+              <span class="welcome-step-time">10+0</span>
             </div>
-            <div class="welcome-step-desc">Checks center control, early development, and whether you rush or stay calm.</div>
+            <div class="welcome-step-desc">No rush, no panic — reads your true opening, planning, and calculation.</div>
           </div>
         </div>
         <div class="welcome-step">
           <div class="welcome-step-num">2</div>
           <div style="flex:1; min-width:0;">
             <div class="welcome-step-title">
-              <span>Tactics &amp; Defense</span>
-              <span class="welcome-step-time">5:00</span>
+              <span>Defense Test (Black)</span>
+              <span class="welcome-step-time">10+0</span>
             </div>
-            <div class="welcome-step-desc">Tests threat awareness, hanging pieces, and how you handle pressure.</div>
+            <div class="welcome-step-desc">Sees how you defend and spot plans when I push first.</div>
           </div>
         </div>
         <div class="welcome-step">
           <div class="welcome-step-num">3</div>
           <div style="flex:1; min-width:0;">
             <div class="welcome-step-title">
-              <span>Strategy &amp; Endgame</span>
-              <span class="welcome-step-time">5:00</span>
+              <span>Adaptive Pressure Test</span>
+              <span class="welcome-step-time">5+3 / 7+3</span>
             </div>
-            <div class="welcome-step-desc">Measures planning, conversion, and builds your personal mentality verdict.</div>
+            <div class="welcome-step-desc">I pick your exact clock from Games 1–2 and compare calm vs fast instincts.</div>
           </div>
         </div>
       </div>
@@ -624,8 +616,8 @@
       </div>
 
       <div style="display:flex; flex-direction:column; gap:6px; margin-top:2px;">
-        <button class="btn primary welcome-cta" id="btnStartEvaluation">▶ Start Evaluation (Game 1/3)</button>
-        <button class="welcome-skip-btn" id="btnSkipEvaluation">Skip to Free Play</button>
+        <button class="btn primary welcome-cta" id="btnStartEvaluation">▶ Start With Coach Leo</button>
+        <button class="welcome-skip-btn hidden" id="btnSkipEvaluation">Skip</button>
       </div>
     </div>
   </div>

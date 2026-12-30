@@ -1565,4 +1565,45 @@ html, body {
   padding: 7px 9px;
 }
 
+/* === v6.0: Pure Zero-Clutter AI Director === */
+.app-shell {
+  padding-bottom: calc(20px + var(--safe-bottom));
+}
+
+.icon-gear-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-dim);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.icon-gear-btn:active {
+  transform: scale(0.95);
+  color: #fff;
+}
+
+.drawer-topbar {
+  position: fixed;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100%;
+  max-width: 520px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: #211f1c;
+  border-top: 1px solid var(--border);
+  padding: 10px 12px calc(10px + var(--safe-bottom));
+  z-index: 55;
+}
+
+
 

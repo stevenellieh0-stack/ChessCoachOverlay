@@ -1,6 +1,6 @@
 {
-  "version": "5.0.0",
-  "build": "v5-coach-eval",
-  "updatedAt": "2026-12-30T10:30:00Z",
-  "notes": "ChessCoach Pro v5.0: 15-min 3-game evaluation, live Coach Leo/Maya (Gemini 4 Hydrogen + 3.8 TTS), Android audio unlock, no red spoiler arrows, smooth piece slides."
+  "version": "6.0.0",
+  "build": "v6-ai-director",
+  "updatedAt": "2026-12-30T10:45:00Z",
+  "notes": "ChessCoach Pro v6.0: Pure zero-clutter AI Director — removes bottom nav clutter, auto-picks sides & 10+0 / 7+3 / 5+3 clocks."
 }

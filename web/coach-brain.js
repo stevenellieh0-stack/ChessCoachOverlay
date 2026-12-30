@@ -656,6 +656,143 @@
     };
   }
 
+  function getEvalGameConfig(profile) {
+    const p = profile || load();
+    const games = p.evaluation?.games || [];
+    const idx = games.length; // 0, 1, 2
+    if (idx === 0) {
+      return {
+        gameNum: 1,
+        side: 'w',
+        timerMode: 'rapid10',
+        timerLabel: '10+0',
+        short: 'Baseline (White)',
+        voice: 'calm baseline as White with ten minutes on the clock — take your time, control the center, and play your natural game'
+      };
+    }
+    if (idx === 1) {
+      return {
+        gameNum: 2,
+        side: 'b',
+        timerMode: 'rapid10',
+        timerLabel: '10+0',
+        short: 'Defense (Black)',
+        voice: 'defense test as Black with ten minutes — read my plans carefully and stay solid'
+      };
+    }
+    // Game 3 adapts automatically based on Games 1–2!
+    const g1 = games[0] || {};
+    const g2 = games[1] || {};
+    const totalFast = (g1.fastMoves || 0) + (g2.fastMoves || 0);
+    const totalMoves = (g1.totalPlayerMoves || 0) + (g2.totalPlayerMoves || 0);
+    const fastRate = totalMoves ? totalFast / totalMoves : 0;
+    const avgAcc = ((g1.accuracy || 65) + (g2.accuracy || 65)) / 2;
+
+    if (fastRate >= 0.42 && avgAcc < 72) {
+      return {
+        gameNum: 3,
+        side: 'w',
+        timerMode: 'rapid7p3',
+        timerLabel: '7+3',
+        short: 'Patience Test (7+3)',
+        voice: 'patience check as White with seven minutes plus three seconds per move — you rushed a bit earlier, so breathe before every move'
+      };
+    }
+    return {
+      gameNum: 3,
+      side: 'w',
+      timerMode: 'blitz5p3',
+      timerLabel: '5+3',
+      short: 'Pressure Test (5+3)',
+      voice: 'pressure test as White with five minutes plus three seconds per move — lets compare your fast instinct with your calm games'
+    };
+  }
+
+  /**
+   * The AI Director brain: decides automatically what the player should do next
+   * (no manual tabs or menus needed).
+   */
+  function pickNextSession(profile, lastType = '') {
+    const p = profile || load();
+    const ev = p.evaluation || {};
+
+    // Phase 1: First-time 3-game smart evaluation (10+0 W -> 10+0 B -> adaptive 5+3 or 7+3)
+    if (ev.active || (!ev.completed && (ev.games?.length || 0) < 3 && p.gamesPlayed < 3)) {
+      const cfg = getEvalGameConfig(p);
+      return {
+        kind: 'evalGame',
+        side: cfg.side,
+        timerMode: cfg.timerMode,
+        timerLabel: cfg.timerLabel,
+        evalGameNum: cfg.gameNum,
+        title: `Eval Game ${cfg.gameNum}/3 • ${cfg.short}`,
+        subtitle: `${cfg.timerLabel} • I picked ${cfg.side === 'b' ? 'Black' : 'White'} and this clock for you.`,
+        voiceGoal: cfg.voice
+      };
+    }
+
+    // Phase 2: Post-evaluation autonomous coaching loop
+    const dueMistakes = getDueMistakes(p);
+    if (dueMistakes.length > 0 && lastType !== 'mistake') {
+      return {
+        kind: 'mistake',
+        mistake: dueMistakes[0],
+        title: 'Fix Your Mistake',
+        subtitle: 'Spot the better move from your own game.',
+        voiceGoal: `replay a key mistake from your last game (${dueMistakes[0].categoryLabel})`
+      };
+    }
+
+    const weakest = getWeakestArea(p);
+    if (lastType === 'game') {
+      if (weakest.key === 'opening') {
+        return {
+          kind: 'opening',
+          title: 'Opening Focus',
+          subtitle: 'Quick guided line to sharpen your weakest phase.',
+          voiceGoal: 'sharpen your opening instincts with a quick guided repertoire drill'
+        };
+      }
+      if (weakest.key === 'endgame') {
+        return {
+          kind: 'endgame',
+          title: 'Endgame Focus',
+          subtitle: 'Convert this winning endgame cleanly.',
+          voiceGoal: 'sharpen your endgame technique so you convert winning positions cleanly'
+        };
+      }
+      return {
+        kind: 'puzzle',
+        title: 'Tactical Sharpening',
+        subtitle: `Adaptive puzzle matched to ~${p.elo}.`,
+        voiceGoal: 'sharpen your tactical vision with one quick puzzle before the next match'
+      };
+    }
+
+    // Default: launch an adaptive sparring game with AI-chosen side & time control
+    const sp = p.speed || {};
+    const fastRate = sp.fastMoves && (sp.fastMoves + sp.slowMoves) >= 6
+      ? sp.fastBlunders / Math.max(1, sp.fastMoves)
+      : 0;
+    const timerMode = fastRate > 0.35 ? 'rapid10' : (p.elo >= 1150 ? 'blitz5p3' : 'rapid7p3');
+    const timerLabel = timerMode === 'rapid10' ? '10+0' : timerMode === 'blitz5p3' ? '5+3' : '7+3';
+    const side = (p.gamesPlayed % 2 === 0) ? 'w' : 'b';
+    const reason = timerMode === 'rapid10'
+      ? 'Picked 10+0 so you slow down and stop rushing.'
+      : timerMode === 'blitz5p3'
+        ? 'Picked 5+3 to sharpen instincts under pressure.'
+        : 'Picked 7+3 for balanced calculation and flow.';
+    return {
+      kind: 'game',
+      side,
+      timerMode,
+      timerLabel,
+      title: `Sparring Match • ${timerLabel}`,
+      subtitle: `${reason} Playing ${side === 'b' ? 'Black' : 'White'}.`,
+      voiceGoal: reason
+    };
+  }
+
   function resetProfile() {
     const fresh = defaultProfile();
     save(fresh);
@@ -687,6 +824,8 @@
     dismissEvaluation,
     recordEvaluationGame,
     getEvaluationSummary,
+    getEvalGameConfig,
+    pickNextSession,
     resetProfile
   };
 })(typeof window !== 'undefined' ? window : self);
