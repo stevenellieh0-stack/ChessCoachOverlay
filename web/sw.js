@@ -4,8 +4,11 @@ const CORE_ASSETS = [
   './index.html',
   './styles.css',
   './chess-engine.js',
+  './engine-worker.js',
   './coach-brain.js',
   './puzzles.js',
+  './openings.js',
+  './endgames.js',
   './app.js',
   './icon.svg',
   './manifest.webmanifest'
@@ -38,7 +41,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Always check network first for version.json and HTML so updates arrive immediately
+  // Network-first for version metadata & HTML so zero-tap updates arrive immediately
   if (url.pathname.endsWith('version.json') || req.mode === 'navigate' || url.pathname.endsWith('.html')) {
     event.respondWith(
       fetch(req, { cache: 'no-store' })
@@ -54,19 +57,16 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Stale-while-revalidate for JS/CSS/icon assets
+  // Network-first for JS/CSS while online so fresh code syncs instantly, offline fallback to cache
   event.respondWith(
-    caches.match(req).then((cached) => {
-      const fetchPromise = fetch(req)
-        .then((res) => {
-          if (res && res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put(req, copy));
-          }
-          return res;
-        })
-        .catch(() => cached);
-      return cached || fetchPromise;
-    })
+    fetch(req, { cache: 'no-cache' })
+      .then((res) => {
+        if (res && res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((c) => c.put(req, copy));
+        }
+        return res;
+      })
+      .catch(() => caches.match(req))
   );
 });

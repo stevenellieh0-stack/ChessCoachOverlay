@@ -1,57 +1,155 @@
-/* ChessCoach Pro - Adaptive Coach Brain
- * Diagnoses level, tracks real habits & blunder patterns,
- * builds a personalized training plan, and stores mistakes for replay.
+/* ChessCoach Pro v3.0 - Adaptive Coach Brain
+ * Rating calibration (ELO + provisional confidence), 6-skill profile, 7 habit detectors,
+ * Speed-vs-Accuracy rushing analytics, SM-2 Spaced-Repetition Mistakes Vault,
+ * XP / Rank Tiers, Daily Missions & Streak, Opening & Endgame mastery,
+ * Adaptive Puzzle Selector, and Saved Game History with Turning Points.
  */
-(function (global) {
+(function (root) {
   'use strict';
 
-  const KEY = 'chesscoach_brain_v1';
+  const KEY = 'chesscoach_brain_v2';
+  const LEGACY_KEY = 'chesscoach_brain_v1';
 
-  const DEFAULT_PROFILE = {
-    calibrated: false,
-    elo: 900,
-    gamesAnalyzed: 0,
-    movesAnalyzed: 0,
-    skills: {
-      tactics: 50,
-      opening: 50,
-      defense: 50,
-      endgame: 50,
-      accuracy: 50
-    },
-    habits: {
-      hanging: 0,
-      missedTactic: 0,
-      kingSafety: 0,
-      openingDrift: 0,
-      endgameSlip: 0
-    },
-    mistakes: [], // { id, fen, playedSan, bestUci, bestSan, category, reason, mastered, ts }
-    placementDone: 0
-  };
+  const RANKS = [
+    { minXp: 0, name: 'Novice', badge: '🌱' },
+    { minXp: 150, name: 'Apprentice', badge: '♟️' },
+    { minXp: 400, name: 'Tactician', badge: '⚔️' },
+    { minXp: 800, name: 'Strategist', badge: '🧭' },
+    { minXp: 1400, name: 'Club Player', badge: '🛡️' },
+    { minXp: 2200, name: 'Candidate', badge: '👑' },
+    { minXp: 3500, name: 'Master Mind', badge: '🏆' }
+  ];
 
   const HABIT_META = {
-    hanging: { label: 'Hanging Pieces', advice: 'Pause 2 seconds before moving: ask "is this square attacked?"' },
-    missedTactic: { label: 'Missed Tactics', advice: 'Always scan Checks, Captures, and Threats before picking a quiet move.' },
-    kingSafety: { label: 'King Safety', advice: 'Castle early (within 8–10 moves) and protect your king before attacking.' },
-    openingDrift: { label: 'Opening Habits', advice: 'Control the center and develop knights & bishops once each before attacking.' },
-    endgameSlip: { label: 'Endgame Technique', advice: 'In endgames, activate your king and push passed pawns aggressively.' }
+    hanging: {
+      label: 'Hanging Pieces',
+      advice: 'Pause 2 seconds before releasing a piece: check attackers vs defenders on the target square.'
+    },
+    missedTactic: {
+      label: 'Missed Tactics',
+      advice: 'Scan every Check, Capture, and Threat (CCT) before choosing a quiet move.'
+    },
+    kingSafety: {
+      label: 'King Safety',
+      advice: 'Castle within your first 8 moves and create "luft" (escape square) before attacking.'
+    },
+    openingDrift: {
+      label: 'Opening Habits',
+      advice: 'Control the center, develop knights & bishops once each, and avoid early queen raids.'
+    },
+    endgameSlip: {
+      label: 'Endgame Technique',
+      advice: 'Activate your king in endgames and escort passed pawns with king/rook support.'
+    },
+    rushing: {
+      label: 'Rushing Moves',
+      advice: 'You drop accuracy sharply when moving under 2.5 seconds — breathe and do a 1-second blunder check.'
+    },
+    missedThreat: {
+      label: 'Missed Threats',
+      advice: 'Ask "What did my opponent just threaten?" after every single move they play.'
+    }
   };
+
+  function todayStr() {
+    return new Date().toISOString().slice(0, 10);
+  }
+
+  function defaultProfile() {
+    return {
+      calibrated: false,
+      elo: 900,
+      eloConfidence: 20, // 0..100
+      xp: 0,
+      gamesPlayed: 0,
+      movesAnalyzed: 0,
+      placementDone: 0,
+      skills: {
+        tactics: 50,
+        opening: 50,
+        defense: 50,
+        endgame: 50,
+        vision: 50,
+        accuracy: 50
+      },
+      habits: {
+        hanging: 0,
+        missedTactic: 0,
+        kingSafety: 0,
+        openingDrift: 0,
+        endgameSlip: 0,
+        rushing: 0,
+        missedThreat: 0
+      },
+      speed: {
+        fastMoves: 0,
+        fastBlunders: 0,
+        slowMoves: 0,
+        slowBlunders: 0,
+        goodTimeSum: 0,
+        goodTimeCnt: 0,
+        blunderTimeSum: 0,
+        blunderTimeCnt: 0
+      },
+      daily: {
+        date: todayStr(),
+        streak: 0,
+        lastActiveDate: '',
+        puzzlesToday: 0,
+        mistakesFixedToday: 0,
+        visionBestToday: 0,
+        gamesToday: 0
+      },
+      visionBest: 0,
+      openingMastery: {}, // { openingId: { attempts, mastered } }
+      endgameDone: {}, // { endgameId: true }
+      mistakes: [], // SM-2 entries
+      games: [] // last 15 saved game summaries
+    };
+  }
+
+  function clone(obj) {
+    return JSON.parse(JSON.stringify(obj));
+  }
 
   function load() {
     try {
-      const raw = localStorage.getItem(KEY);
-      if (!raw) return structuredClone(DEFAULT_PROFILE);
-      const parsed = JSON.parse(raw);
-      return {
-        ...structuredClone(DEFAULT_PROFILE),
-        ...parsed,
-        skills: { ...DEFAULT_PROFILE.skills, ...(parsed.skills || {}) },
-        habits: { ...DEFAULT_PROFILE.habits, ...(parsed.habits || {}) },
-        mistakes: Array.isArray(parsed.mistakes) ? parsed.mistakes : []
+      let raw = localStorage.getItem(KEY);
+      if (!raw) {
+        // Migrate smoothly from v1 if present
+        raw = localStorage.getItem(LEGACY_KEY);
+      }
+      if (!raw) return defaultProfile();
+      const d = defaultProfile();
+      const p = JSON.parse(raw);
+      const merged = {
+        ...d,
+        ...p,
+        skills: { ...d.skills, ...(p.skills || {}) },
+        habits: { ...d.habits, ...(p.habits || {}) },
+        speed: { ...d.speed, ...(p.speed || {}) },
+        daily: { ...d.daily, ...(p.daily || {}) },
+        openingMastery: p.openingMastery || {},
+        endgameDone: p.endgameDone || {},
+        mistakes: Array.isArray(p.mistakes) ? p.mistakes : [],
+        games: Array.isArray(p.games) ? p.games : []
       };
+      // Roll over daily counters when day changes
+      const today = todayStr();
+      if (merged.daily.date !== today) {
+        const yest = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+        if (merged.daily.lastActiveDate !== yest && merged.daily.lastActiveDate !== today) {
+          merged.daily.streak = 0;
+        }
+        merged.daily.date = today;
+        merged.daily.puzzlesToday = 0;
+        merged.daily.mistakesFixedToday = 0;
+        merged.daily.visionBestToday = 0;
+        merged.daily.gamesToday = 0;
+      }
+      return merged;
     } catch (_) {
-      return structuredClone(DEFAULT_PROFILE);
+      return defaultProfile();
     }
   }
 
@@ -61,124 +159,285 @@
     } catch (_) {}
   }
 
+  function touchDaily(p) {
+    const today = todayStr();
+    if (p.daily.lastActiveDate !== today) {
+      const yest = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+      p.daily.streak = (p.daily.lastActiveDate === yest) ? p.daily.streak + 1 : Math.max(1, p.daily.streak === 0 ? 1 : 1);
+      p.daily.lastActiveDate = today;
+    }
+  }
+
   function clamp(v, min = 0, max = 100) {
     return Math.max(min, Math.min(max, Math.round(v)));
   }
 
-  function classifyWeakness(stateBefore, movePlayed, bestMove, engine) {
+  function addXp(p, amount) {
+    p.xp = Math.max(0, (p.xp || 0) + amount);
+  }
+
+  function getRank(profile) {
+    const xp = profile.xp || 0;
+    let idx = 0;
+    for (let i = 0; i < RANKS.length; i++) {
+      if (xp >= RANKS[i].minXp) idx = i;
+    }
+    const cur = RANKS[idx];
+    const next = RANKS[idx + 1] || null;
+    const pct = next ? clamp(((xp - cur.minXp) / (next.minXp - cur.minXp)) * 100) : 100;
+    return { ...cur, xp, next, pct };
+  }
+
+  function classifyWeakness(stateBefore, movePlayed, bestMove, engine, hadThreat, moveTimeMs) {
     const pieceCount = stateBefore.board.filter(Boolean).length;
     const isEndgame = pieceCount <= 12;
     const isOpening = stateBefore.fullmove <= 8;
 
     const afterPlayed = engine.applyMoveRaw(stateBefore, movePlayed);
-    const enemyState = engine.cloneState(afterPlayed);
-    const enemyLegal = engine.legalMoves(enemyState);
-    const playedToAttacked = enemyLegal.some((m) => m.to === movePlayed.to);
-    const movedPiece = stateBefore.board[movePlayed.from];
+    const hanging = engine.hangingPieces(afterPlayed, stateBefore.turn);
+    const leftMovedHanging = hanging.some((h) => h.sq === movePlayed.to && h.piece !== 'p');
 
-    if (engine.isInCheck(stateBefore, stateBefore.turn)) {
-      return 'kingSafety';
-    }
-    if (playedToAttacked && movedPiece && movedPiece.type !== 'p') {
-      return 'hanging';
-    }
-    if (bestMove && (stateBefore.board[bestMove.to] || bestMove.promo)) {
-      return 'missedTactic';
-    }
-    if (bestMove && bestMove.castle) {
-      return 'kingSafety';
-    }
+    if (engine.isInCheck(stateBefore, stateBefore.turn)) return 'kingSafety';
+    if (leftMovedHanging) return 'hanging';
+    if (moveTimeMs && moveTimeMs < 2500) return 'rushing';
+    if (hadThreat) return 'missedThreat';
+    if (bestMove && (stateBefore.board[bestMove.to] || bestMove.promo)) return 'missedTactic';
+    if (bestMove && bestMove.castle) return 'kingSafety';
     if (isEndgame) return 'endgameSlip';
     if (isOpening) return 'openingDrift';
+    if (hanging.length > 0 && hanging[0].severity >= 300) return 'hanging';
     return 'missedTactic';
   }
 
-  function recordPlayerMove(stateBefore, movePlayed, playedSan, grade, bestAnalysis, engine) {
+  function recordPlayerMove(stateBefore, movePlayed, playedSan, grade, bestAnalysis, engine, meta = {}) {
     const p = load();
+    touchDaily(p);
     p.movesAnalyzed += 1;
+    p.eloConfidence = Math.min(100, p.eloConfidence + 2);
 
-    // Smooth rolling accuracy & ELO nudge
-    const moveScore = Math.max(0, Math.min(100, 100 - grade.loss * 0.25));
-    p.skills.accuracy = clamp(p.skills.accuracy * 0.85 + moveScore * 0.15);
+    const moveTimeMs = Number(meta.moveTimeMs || 0);
+    const isBlunderOrMistake = grade.loss >= 140 || (grade.wpLoss || 0) >= 12;
+    const isFast = moveTimeMs > 0 && moveTimeMs < 2500;
+
+    if (moveTimeMs > 0 && moveTimeMs < 180000) {
+      if (isFast) {
+        p.speed.fastMoves += 1;
+        if (isBlunderOrMistake) p.speed.fastBlunders += 1;
+      } else {
+        p.speed.slowMoves += 1;
+        if (isBlunderOrMistake) p.speed.slowBlunders += 1;
+      }
+      if (isBlunderOrMistake) {
+        p.speed.blunderTimeSum += moveTimeMs;
+        p.speed.blunderTimeCnt += 1;
+      } else {
+        p.speed.goodTimeSum += moveTimeMs;
+        p.speed.goodTimeCnt += 1;
+      }
+    }
+
+    const wpScore = typeof grade.wpLoss === 'number'
+      ? Math.max(0, Math.min(100, 100 - grade.wpLoss * 3.8))
+      : Math.max(0, Math.min(100, 100 - grade.loss * 0.25));
+    p.skills.accuracy = clamp(p.skills.accuracy * 0.86 + wpScore * 0.14);
 
     const isOpening = stateBefore.fullmove <= 8;
     const isEndgame = stateBefore.board.filter(Boolean).length <= 12;
 
-    if (grade.loss <= 55) {
-      // Reward good play
-      p.elo = Math.min(2400, p.elo + (grade.loss <= 15 ? 4 : 2));
+    if (!isBlunderOrMistake && grade.loss <= 60) {
+      const bonus = grade.cls === 'grade-brilliant' ? 12 : grade.cls === 'grade-great' ? 7 : grade.loss <= 18 ? 4 : 2;
+      p.elo = Math.min(2400, p.elo + bonus);
+      addXp(p, bonus * 2);
       if (isOpening) p.skills.opening = clamp(p.skills.opening + 2);
       else if (isEndgame) p.skills.endgame = clamp(p.skills.endgame + 2);
       else p.skills.tactics = clamp(p.skills.tactics + 2);
       p.skills.defense = clamp(p.skills.defense + 1);
     } else {
-      // Diagnose mistake habit & store into Mistake Vault
-      const penalty = grade.loss > 250 ? 6 : grade.loss > 120 ? 4 : 2;
-      p.elo = Math.max(400, p.elo - (penalty * 2));
-
+      const pen = grade.loss > 260 ? 6 : grade.loss > 130 ? 4 : 2;
+      p.elo = Math.max(400, p.elo - (pen * 2));
       const bestMove = bestAnalysis?.bestMove || null;
-      const category = classifyWeakness(stateBefore, movePlayed, bestMove, engine);
+      const category = classifyWeakness(stateBefore, movePlayed, bestMove, engine, !!meta.hadThreat, moveTimeMs);
       p.habits[category] = (p.habits[category] || 0) + 1;
 
-      if (category === 'hanging' || category === 'kingSafety') p.skills.defense = clamp(p.skills.defense - penalty);
-      if (category === 'missedTactic') p.skills.tactics = clamp(p.skills.tactics - penalty);
-      if (category === 'openingDrift') p.skills.opening = clamp(p.skills.opening - penalty);
-      if (category === 'endgameSlip') p.skills.endgame = clamp(p.skills.endgame - penalty);
+      if (category === 'hanging' || category === 'kingSafety' || category === 'missedThreat') {
+        p.skills.defense = clamp(p.skills.defense - pen);
+      }
+      if (category === 'missedTactic') p.skills.tactics = clamp(p.skills.tactics - pen);
+      if (category === 'openingDrift') p.skills.opening = clamp(p.skills.opening - pen);
+      if (category === 'endgameSlip') p.skills.endgame = clamp(p.skills.endgame - pen);
+      if (category === 'rushing') p.habits.rushing += 0; // already tracked above
 
-      if (bestMove && grade.loss >= 90) {
-        const meta = HABIT_META[category];
+      if (bestMove && grade.loss >= 85) {
+        const metaInfo = HABIT_META[category];
+        const reason = meta.consequenceText || bestAnalysis?.tip?.hint || metaInfo.advice;
         const entry = {
           id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           fen: engine.toFen(stateBefore),
           playedSan,
           bestUci: engine.toUci(bestMove),
-          bestSan: bestAnalysis.tip?.san || engine.toSan(stateBefore, bestMove),
+          bestSan: bestAnalysis?.tip?.san || engine.toSan(stateBefore, bestMove),
+          bestLine: bestAnalysis?.pv || [engine.toUci(bestMove)],
           category,
-          categoryLabel: meta.label,
-          reason: bestAnalysis.tip?.hint || meta.advice,
+          categoryLabel: metaInfo.label,
+          reason,
           loss: Math.round(grade.loss),
+          moveTimeMs,
           mastered: false,
+          streak: 0,
+          intervalDays: 0,
+          nextReviewTs: Date.now(),
+          attempts: 0,
           ts: Date.now()
         };
         p.mistakes.unshift(entry);
-        if (p.mistakes.length > 25) p.mistakes = p.mistakes.slice(0, 25);
+        if (p.mistakes.length > 40) p.mistakes = p.mistakes.slice(0, 40);
       }
     }
 
+    if (p.movesAnalyzed >= 10 || p.placementDone >= 5) p.calibrated = true;
     save(p);
     return p;
   }
 
-  function recordPuzzleResult(solved, theme = '') {
+  function recordPuzzleResult(solved, theme = '', puzzleElo = 950) {
     const p = load();
+    touchDaily(p);
     p.placementDone += 1;
+    p.eloConfidence = Math.min(100, p.eloConfidence + 5);
     const t = theme.toLowerCase();
+
+    // Elo-scaled rating change
+    const expected = 1 / (1 + Math.pow(10, (puzzleElo - p.elo) / 400));
+    const delta = Math.round(28 * ((solved ? 1 : 0) - expected));
+    p.elo = Math.max(400, Math.min(2400, p.elo + (solved ? Math.max(6, delta) : Math.min(-6, delta))));
+
     if (solved) {
-      p.elo = Math.min(2400, p.elo + 18);
-      p.skills.tactics = clamp(p.skills.tactics + 5);
+      p.daily.puzzlesToday += 1;
+      addXp(p, 15);
+      p.skills.tactics = clamp(p.skills.tactics + 4);
       if (t.includes('endgame')) p.skills.endgame = clamp(p.skills.endgame + 5);
-      if (t.includes('king') || t.includes('safety')) p.skills.defense = clamp(p.skills.defense + 4);
-      if (t.includes('opening') || t.includes('development')) p.skills.opening = clamp(p.skills.opening + 5);
+      if (t.includes('king') || t.includes('back-rank')) p.skills.defense = clamp(p.skills.defense + 4);
+      if (t.includes('fork') || t.includes('pin') || t.includes('skewer')) p.skills.vision = clamp(p.skills.vision + 3);
     } else {
-      p.elo = Math.max(400, p.elo - 12);
-      p.skills.tactics = clamp(p.skills.tactics - 4);
+      p.skills.tactics = clamp(p.skills.tactics - 3);
     }
     if (p.placementDone >= 5) p.calibrated = true;
     save(p);
     return p;
   }
 
-  function markMistakeMastered(id) {
+  function recordMistakeReview(id, solved) {
     const p = load();
+    touchDaily(p);
     const m = p.mistakes.find((x) => x.id === id);
     if (m) {
-      m.mastered = true;
-      p.elo = Math.min(2400, p.elo + 10);
-      p.skills.defense = clamp(p.skills.defense + 3);
-      p.skills.tactics = clamp(p.skills.tactics + 3);
+      m.attempts = (m.attempts || 0) + 1;
+      if (solved) {
+        m.streak = (m.streak || 0) + 1;
+        // SM-2 spaced repetition intervals: 1d -> 3d -> 7d -> 14d
+        const intervals = [1, 3, 7, 14];
+        const days = intervals[Math.min(intervals.length - 1, m.streak - 1)];
+        m.intervalDays = days;
+        m.nextReviewTs = Date.now() + days * 86400000;
+        if (m.streak >= 1) m.mastered = true;
+        p.daily.mistakesFixedToday += 1;
+        p.elo = Math.min(2400, p.elo + 8);
+        p.skills.defense = clamp(p.skills.defense + 3);
+        p.skills.tactics = clamp(p.skills.tactics + 2);
+        addXp(p, 20);
+      } else {
+        m.streak = 0;
+        m.intervalDays = 0;
+        m.mastered = false;
+        m.nextReviewTs = Date.now();
+      }
     }
     save(p);
     return p;
+  }
+
+  function markMistakeMastered(id) {
+    return recordMistakeReview(id, true);
+  }
+
+  function recordOpeningComplete(openingId) {
+    const p = load();
+    touchDaily(p);
+    const prev = p.openingMastery[openingId] || { attempts: 0, mastered: 0 };
+    prev.attempts += 1;
+    prev.mastered += 1;
+    p.openingMastery[openingId] = prev;
+    p.skills.opening = clamp(p.skills.opening + 5);
+    addXp(p, 25);
+    save(p);
+    return p;
+  }
+
+  function recordEndgameComplete(endgameId) {
+    const p = load();
+    touchDaily(p);
+    p.endgameDone[endgameId] = true;
+    p.skills.endgame = clamp(p.skills.endgame + 6);
+    addXp(p, 30);
+    save(p);
+    return p;
+  }
+
+  function recordVisionScore(score, accuracyPct) {
+    const p = load();
+    touchDaily(p);
+    if (score > (p.visionBest || 0)) p.visionBest = score;
+    if (score > (p.daily.visionBestToday || 0)) p.daily.visionBestToday = score;
+    const visionSignal = clamp(score * 3.5 + (accuracyPct || 50) * 0.45);
+    p.skills.vision = clamp(p.skills.vision * 0.65 + visionSignal * 0.35);
+    addXp(p, Math.min(40, Math.max(8, score * 2)));
+    save(p);
+    return p;
+  }
+
+  function recordCompletedGame(summary) {
+    const p = load();
+    touchDaily(p);
+    p.gamesPlayed += 1;
+    p.daily.gamesToday += 1;
+    addXp(p, summary.result === 'win' ? 50 : summary.result === 'draw' ? 30 : 20);
+    p.games.unshift({
+      id: `g_${Date.now()}`,
+      date: new Date().toISOString(),
+      result: summary.result, // 'win' | 'loss' | 'draw'
+      side: summary.side,
+      opening: summary.opening || 'Game',
+      accuracy: summary.accuracy || 0,
+      perfRating: summary.perfRating || p.elo,
+      moves: summary.moves || 0,
+      turningPoint: summary.turningPoint || null,
+      evals: summary.evals || [],
+      focusHabit: summary.focusHabit || '',
+      pgn: summary.pgn || ''
+    });
+    if (p.games.length > 15) p.games = p.games.slice(0, 15);
+    save(p);
+    return p;
+  }
+
+  function getDueMistakes(profile) {
+    const now = Date.now();
+    return (profile.mistakes || []).filter((m) => !m.mastered || (m.nextReviewTs && m.nextReviewTs <= now));
+  }
+
+  function getSpeedInsight(profile) {
+    const sp = profile.speed || {};
+    if ((sp.fastMoves || 0) + (sp.slowMoves || 0) < 4) {
+      return 'Play a few moves to unlock your Speed vs. Accuracy insight.';
+    }
+    const fastRate = sp.fastMoves ? Math.round((sp.fastBlunders / sp.fastMoves) * 100) : 0;
+    const slowRate = sp.slowMoves ? Math.round((sp.slowBlunders / sp.slowMoves) * 100) : 0;
+    const avgGood = sp.goodTimeCnt ? (sp.goodTimeSum / sp.goodTimeCnt / 1000).toFixed(1) : '—';
+    const avgBad = sp.blunderTimeCnt ? (sp.blunderTimeSum / sp.blunderTimeCnt / 1000).toFixed(1) : '—';
+    if (sp.fastMoves >= 3 && fastRate > slowRate + 10) {
+      return `Rushing alert: you blunder ${fastRate}% of fast moves (<2.5s) vs ${slowRate}% when thinking (avg good ${avgGood}s).`;
+    }
+    return `Good moves avg ${avgGood}s • mistakes avg ${avgBad}s. Keep scanning checks, captures & threats.`;
   }
 
   function getWeakestArea(profile) {
@@ -186,11 +445,12 @@
     entries.sort((a, b) => a[1] - b[1]);
     const [key, score] = entries[0];
     const map = {
-      tactics: { title: 'Tactics & Patterns', plan: 'Run 3 quick puzzles looking for checks, captures, and forks first.' },
-      opening: { title: 'Opening Principles', plan: 'Focus on center pawns, knights/bishops out, and castling early.' },
-      defense: { title: 'Blunder Prevention', plan: 'Turn on Vision X-Ray for 1 game and double-check every attacked piece.' },
-      endgame: { title: 'Endgame Conversions', plan: 'Bring your king forward and push passed pawns with support.' },
-      accuracy: { title: 'Move Consistency', plan: 'Play slower moves and replay your saved mistakes below.' }
+      tactics: { title: 'Tactics & Patterns', plan: 'Drill checks, forks & pins in Train → Puzzles.' },
+      opening: { title: 'Opening Principles', plan: 'Run 1 guided opening line in Train → Openings.' },
+      defense: { title: 'Blunder Prevention', plan: 'Enable Blunder Guard & Threat Arrows for your next sparring game.' },
+      endgame: { title: 'Endgame Conversion', plan: 'Complete a King+Rook or Opposition drill in Train → Endgames.' },
+      vision: { title: 'Board Vision Speed', plan: 'Run one 30-second round in Train → Vision to sharpen square instincts.' },
+      accuracy: { title: 'Move Consistency', plan: 'Slow down 2 seconds per move and clear your Due Mistakes vault.' }
     };
     return { key, score, ...map[key] };
   }
@@ -203,6 +463,41 @@
     return { key, count, ...HABIT_META[key] };
   }
 
+  function getDailyMissions(profile) {
+    const d = profile.daily || {};
+    const dueCount = Math.min(2, Math.max(0, getDueMistakes(profile).length));
+    return [
+      { id: 'puzzles', title: 'Solve 3 adaptive puzzles', progress: Math.min(3, d.puzzlesToday || 0), target: 3, done: (d.puzzlesToday || 0) >= 3, go: 'puzzles' },
+      { id: 'vision', title: 'Score 8+ in Vision Speed', progress: Math.min(8, d.visionBestToday || 0), target: 8, done: (d.visionBestToday || 0) >= 8, go: 'vision' },
+      dueCount > 0
+        ? { id: 'mistakes', title: `Fix ${dueCount} mistake${dueCount > 1 ? 's' : ''} in Vault`, progress: Math.min(dueCount, d.mistakesFixedToday || 0), target: dueCount, done: (d.mistakesFixedToday || 0) >= dueCount, go: 'mistakes' }
+        : { id: 'game', title: 'Play 1 Adaptive AI game', progress: Math.min(1, d.gamesToday || 0), target: 1, done: (d.gamesToday || 0) >= 1, go: 'play' }
+    ];
+  }
+
+  function pickNextPuzzle(profile, puzzles, solvedIds = []) {
+    if (!puzzles || !puzzles.length) return 0;
+    const elo = profile?.elo || 900;
+    const weakest = getWeakestArea(profile || defaultProfile()).key;
+    const solvedSet = new Set(solvedIds);
+
+    let bestIdx = 0;
+    let bestScore = -99999;
+    for (let i = 0; i < puzzles.length; i++) {
+      const pz = puzzles[i];
+      const eloDist = Math.abs((pz.elo || 950) - elo);
+      let sc = -eloDist * 0.25;
+      if (!solvedSet.has(pz.id)) sc += 220;
+      const th = (pz.theme || '').toLowerCase();
+      if (weakest === 'defense' && (th.includes('back') || th.includes('king') || th.includes('hanging'))) sc += 80;
+      if (weakest === 'endgame' && th.includes('endgame')) sc += 90;
+      if (weakest === 'tactics' && (th.includes('fork') || th.includes('pin') || th.includes('skewer') || th.includes('mate'))) sc += 80;
+      sc += Math.random() * 25;
+      if (sc > bestScore) { bestScore = sc; bestIdx = i; }
+    }
+    return bestIdx;
+  }
+
   function recommendedBotLevel(profile) {
     if (profile.elo < 750) return 'beginner';
     if (profile.elo < 1150) return 'casual';
@@ -211,20 +506,32 @@
   }
 
   function resetProfile() {
-    const fresh = structuredClone(DEFAULT_PROFILE);
+    const fresh = defaultProfile();
     save(fresh);
+    try { localStorage.removeItem(LEGACY_KEY); } catch (_) {}
     return fresh;
   }
 
-  global.CoachBrain = {
+  root.CoachBrain = {
+    HABIT_META,
     load,
     save,
+    getRank,
     recordPlayerMove,
     recordPuzzleResult,
+    recordMistakeReview,
     markMistakeMastered,
+    recordOpeningComplete,
+    recordEndgameComplete,
+    recordVisionScore,
+    recordCompletedGame,
+    getDueMistakes,
+    getSpeedInsight,
     getWeakestArea,
     getTopHabit,
+    getDailyMissions,
+    pickNextPuzzle,
     recommendedBotLevel,
     resetProfile
   };
-})(window);
+})(typeof window !== 'undefined' ? window : self);

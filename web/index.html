@@ -14,51 +14,64 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- Header -->
+    <!-- Top Header -->
     <header class="topbar">
       <div class="brand">
         <img src="./icon.svg" alt="ChessCoach" />
         <div>
           <div class="brand-title">ChessCoach Pro</div>
-          <div class="brand-sub" id="versionLabel">Live • Auto-Updating</div>
+          <div class="brand-sub" id="versionLabel">v3.0 • Adaptive AI</div>
         </div>
       </div>
       <div class="top-actions">
         <button id="btnInstallApp" class="pill-btn emerald hidden">Install</button>
+        <button id="btnResignGame" class="pill-btn hidden">Resign</button>
         <button id="btnNewGameTop" class="pill-btn emerald">New</button>
       </div>
     </header>
 
-    <!-- Auto-update toast -->
+    <!-- Auto-update Banner -->
     <div id="updateBanner" class="update-banner hidden">
       <span id="updateBannerText">Updating automatically...</span>
       <button id="btnApplyUpdate" class="pill-btn emerald">Refresh</button>
     </div>
 
     <main class="main-content">
+      <!-- Shared Board Workspace (Play / Train / Review) -->
       <div id="boardWorkspace">
-        <!-- Opening & Vision toggle strip -->
-        <div class="status-row">
-          <div class="opening-chip" id="openingChip">Starting Position</div>
-          <button class="vision-pill" id="btnVisionToggle">👁 Vision X-Ray</button>
+        <!-- Segmented Training Mode Bar (shown on Train tab) -->
+        <div class="seg-tabs hidden" id="trainSegTabs" style="margin-bottom:6px;">
+          <button class="seg-btn active" data-train="puzzles">Puzzles</button>
+          <button class="seg-btn" data-train="openings">Openings</button>
+          <button class="seg-btn" data-train="endgames">Endgames</button>
+          <button class="seg-btn" data-train="vision">Vision</button>
         </div>
 
-        <!-- Evolution 1: Top Opponent Bar -->
+        <!-- Opening & Tactical Toggles -->
+        <div class="status-row">
+          <div class="opening-chip" id="openingChip">Starting Position</div>
+          <div class="status-pills">
+            <button class="vision-pill" id="btnThreatToggle" title="Show opponent threat arrow">⚠ Threat</button>
+            <button class="vision-pill" id="btnVisionToggle" title="Highlight true hanging pieces">👁 X-Ray</button>
+          </div>
+        </div>
+
+        <!-- Top Opponent Bar -->
         <div class="player-bar" id="topPlayerBar">
           <div class="player-info">
-            <div class="player-avatar" id="topAvatar">🤖</div>
+            <div class="player-avatar" id="topAvatar">🧠</div>
             <div class="player-meta">
               <div class="player-name-row">
-                <span id="topName">Coach Bot</span>
-                <span class="player-rating" id="topRating">(1000)</span>
+                <span id="topName">Adaptive AI</span>
+                <span class="player-rating" id="topRating">(~900)</span>
               </div>
               <div class="captured-row" id="topCaptured"></div>
             </div>
           </div>
-          <div class="turn-chip" id="topTurnChip">Waiting</div>
+          <div class="clock-box" id="topClock">0.0s</div>
         </div>
 
-        <!-- Evolution 2: Vertical Eval Bar + Board -->
+        <!-- Edge-to-Edge Real Chessboard + Vertical Eval Bar -->
         <section class="board-with-eval">
           <div class="eval-bar-vertical" id="evalBarVert">
             <div class="eval-score-label black-side" id="evalLabelTop"></div>
@@ -68,10 +81,13 @@
           <div class="board-frame" id="boardFrame">
             <div class="board-grid" id="boardGrid"></div>
             <svg class="arrows-svg" id="arrowsSvg" viewBox="0 0 800 800"></svg>
+            <div class="vision-banner hidden" id="visionBanner">
+              <div class="vision-target-prompt" id="visionTargetPrompt">e4</div>
+            </div>
           </div>
         </section>
 
-        <!-- Evolution 1: Bottom Player Bar -->
+        <!-- Bottom Player Bar -->
         <div class="player-bar" id="bottomPlayerBar">
           <div class="player-info">
             <div class="player-avatar active-turn" id="bottomAvatar">🧑</div>
@@ -83,20 +99,24 @@
               <div class="captured-row" id="bottomCaptured"></div>
             </div>
           </div>
-          <div class="turn-chip live" id="bottomTurnChip">Your Turn</div>
+          <div class="clock-box live" id="bottomClock">0.0s</div>
         </div>
 
-        <!-- Evolution 3: Coach Avatar Speech Bubble -->
+        <!-- Coach Speech Bubble -->
         <section class="card" id="coachCard">
           <div class="coach-bubble-wrap">
-            <div class="coach-avatar">🎓</div>
+            <div class="coach-avatar" id="coachAvatar">🎓</div>
             <div class="coach-speech">
               <div class="coach-head">
                 <span class="coach-badge" id="coachBadge">Coach</span>
                 <span class="mono" id="turnBadge">White to move</span>
               </div>
-              <div class="coach-title" id="coachTitle">Tap a piece to start!</div>
-              <div class="coach-text" id="coachText">Play a move and I'll grade it live with icons right on the board, plus Vision X-Ray alerts.</div>
+              <div class="coach-title" id="coachTitle">Tap or drag a piece to begin</div>
+              <div class="coach-text" id="coachText">I read your speed, habits, and exact mistakes — then train your weak spots automatically.</div>
+              <div class="show-line-bar hidden" id="showLineBar">
+                <button class="mini-link-btn" id="btnShowLine">▶ Show Line</button>
+                <span class="mono" id="showLinePreview"></span>
+              </div>
             </div>
           </div>
           <div class="coach-actions" id="coachActions">
@@ -106,10 +126,10 @@
           </div>
         </section>
 
-        <!-- Move History Strip -->
+        <!-- Clean Move History Strip (Play & Review) -->
         <div class="moves-scroll" id="movesScroll"></div>
 
-        <!-- Evolution 5: Game Review Breakdown Card -->
+        <!-- Play Tab Live Stats & Real-Game Controls (NO Undo / Flip / Reset) -->
         <section class="card" id="playStatsCard">
           <div class="stats-grid">
             <div class="stat-box">
@@ -123,17 +143,18 @@
           </div>
 
           <div class="review-counts">
+            <div class="rc-pill"><div class="rc-num rc-brilliant" id="cntBrilliant">0</div><div class="rc-lbl">!! Bril</div></div>
             <div class="rc-pill"><div class="rc-num rc-best" id="cntBest">0</div><div class="rc-lbl">★ Best</div></div>
             <div class="rc-pill"><div class="rc-num rc-good" id="cntGood">0</div><div class="rc-lbl">✓ Good</div></div>
             <div class="rc-pill"><div class="rc-num rc-inacc" id="cntInacc">0</div><div class="rc-lbl">?! Inacc</div></div>
-            <div class="rc-pill"><div class="rc-num rc-mistake" id="cntMistake">0</div><div class="rc-lbl">? Mistake</div></div>
-            <div class="rc-pill"><div class="rc-num rc-blunder" id="cntBlunder">0</div><div class="rc-lbl">?? Blunder</div></div>
+            <div class="rc-pill"><div class="rc-num rc-mistake" id="cntMistake">0</div><div class="rc-lbl">? Mist</div></div>
+            <div class="rc-pill"><div class="rc-num rc-blunder" id="cntBlunder">0</div><div class="rc-lbl">?? Blnd</div></div>
           </div>
 
           <div class="stats-grid" style="margin-top:8px;">
             <div class="stat-box" style="flex-direction:column; align-items:flex-start; justify-content:center; gap:2px;">
               <span class="stat-label">ADAPTIVE AI</span>
-              <span style="font-size:12.5px; font-weight:800; color:var(--emerald);" id="adaptiveStatusVal">Auto • Reading You</span>
+              <span style="font-size:12px; font-weight:800; color:var(--emerald);" id="adaptiveStatusVal">~900 • Auto</span>
             </div>
             <div class="field" style="margin-top:0;">
               <label for="playerSideSelect">Play As</label>
@@ -146,27 +167,71 @@
           </div>
         </section>
 
-        <!-- Puzzle Controls Card -->
+        <!-- Train: Puzzles Card -->
         <section class="card hidden" id="puzzleCard">
           <div class="coach-head">
             <span class="coach-badge" id="puzzleThemeBadge">Mate in 1</span>
             <span class="mono" id="puzzleStreakBadge">Streak: 0 🔥</span>
           </div>
           <div class="card-title-light" id="puzzleTitle" style="margin-top:6px;">Puzzle</div>
-          <div class="card-text-light" id="puzzleStatus">Find the winning move on the board!</div>
+          <div class="card-text-light" id="puzzleStatus">Find the winning tactic on the board!</div>
           <div class="coach-actions">
             <button class="btn gold" id="btnPuzzleHint">💡 Clue</button>
             <button class="btn primary" id="btnNextPuzzle">Next Puzzle →</button>
           </div>
         </section>
 
-        <!-- Analyze FEN Tools Card -->
+        <!-- Train: Openings Card -->
+        <section class="card hidden" id="openingsCard">
+          <div class="coach-head">
+            <span class="card-title-light">Opening Repertoire Trainer</span>
+            <span class="mono" id="openingStepLabel">Pick a line</span>
+          </div>
+          <div class="card-text-light" id="openingCoachNote">Choose an opening below and play each move step-by-step while learning the real idea.</div>
+          <div class="catalog-list" id="openingsList"></div>
+        </section>
+
+        <!-- Train: Endgames Card -->
+        <section class="card hidden" id="endgamesCard">
+          <div class="coach-head">
+            <span class="card-title-light">Essential Endgame Drills</span>
+            <span class="mono" id="endgameMasteredLabel">0/8</span>
+          </div>
+          <div class="card-text-light" id="endgameTipNote">Convert winning endgames cleanly against the Adaptive AI.</div>
+          <div class="catalog-list" id="endgamesList"></div>
+        </section>
+
+        <!-- Train: Coordinate Vision Speed Trainer -->
+        <section class="card hidden" id="visionTrainerCard">
+          <div class="coach-head">
+            <span class="coach-badge grade-great">Vision Speed</span>
+            <span class="mono" id="visionTimerText">30s</span>
+          </div>
+          <div class="card-title-light" id="visionTitle" style="margin-top:6px;">Square Locator Drill</div>
+          <div class="card-text-light" id="visionStatus">Tap the named square directly on the board as fast as you can! Builds instant board vision.</div>
+          <div class="stats-grid" style="margin-top:8px;">
+            <div class="stat-box">
+              <span class="stat-label">SCORE</span>
+              <span class="stat-value" id="visionScoreVal">0</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">BEST</span>
+              <span class="stat-value" id="visionBestVal">0</span>
+            </div>
+          </div>
+          <div class="coach-actions">
+            <button class="btn primary" id="btnStartVision">▶ Start 30s Drill</button>
+          </div>
+        </section>
+
+        <!-- Review / Position Analyzer Card -->
         <section class="card hidden" id="analyzeCard">
-          <div class="card-title-light">Position Analyzer &amp; FEN Import</div>
-          <div class="card-text-light">Paste any FEN from Chess.com or Lichess to inspect it with Vision X-Ray and multi-arrow engine hints.</div>
+          <div class="card-title-light">Deep Position Analyzer (Top 3 Lines)</div>
+          <div class="card-text-light" id="analyzerMeta">Tap any line below to animate it directly on the board.</div>
+          <div id="pvLinesList"></div>
           <div class="field">
-            <label for="fenInput">Board FEN</label>
-            <input id="fenInput" type="text" placeholder="Paste FEN string..." />
+            <label for="fenInput">Load Any FEN Position</label>
+            <input id="fenInput" type="text" placeholder="Paste FEN from Chess.com or Lichess..." />
           </div>
           <div class="coach-actions">
             <button class="btn primary" id="btnLoadFen">Load FEN</button>
@@ -177,18 +242,38 @@
       </div>
 
       <!-- Adaptive Coach Brain Tab -->
-      <section id="coachView" class="hidden" style="display:flex; flex-direction:column; gap:10px;">
+      <section id="coachView" class="hidden" style="display:flex; flex-direction:column; gap:8px;">
         <div class="elo-hero">
-          <div>
-            <div class="stat-label" id="coachStatusLabel">ESTIMATED RATING</div>
-            <div class="elo-big" id="coachEloVal">900</div>
-            <div class="card-text-light" id="coachCalibrationText" style="margin-top:4px;">Play moves or solve puzzles to calibrate.</div>
+          <div class="elo-hero-top">
+            <div>
+              <div class="stat-label" id="coachStatusLabel">ESTIMATED RATING</div>
+              <div class="elo-big" id="coachEloVal">900</div>
+              <div class="card-text-light" id="coachCalibrationText" style="margin-top:3px;">Calibrating your brain...</div>
+            </div>
+            <div style="text-align:right;">
+              <div class="coach-badge grade-best" id="coachRankBadge">🌱 Novice</div>
+              <div class="mono" style="margin-top:6px;" id="coachStreakBadge">🔥 0d streak</div>
+            </div>
           </div>
-          <button class="pill-btn emerald" id="btnStartPlacement">Diagnose Me</button>
+          <div class="xp-bar-wrap">
+            <div class="xp-head">
+              <span id="coachXpLabel">0 XP</span>
+              <span id="coachConfLabel">Confidence 20%</span>
+            </div>
+            <div class="skill-track"><div class="skill-fill" id="coachXpFill" style="width:0%"></div></div>
+          </div>
         </div>
 
         <div class="card">
-          <div class="card-title-light">Your 5-Skill Profile</div>
+          <div class="coach-head">
+            <span class="card-title-light">Today's Adaptive Missions</span>
+            <button class="pill-btn emerald" id="btnStartPlacement">Diagnose Me</button>
+          </div>
+          <div id="dailyMissionsList"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title-light">Your 6-Skill Radar Profile</div>
           <div class="skill-list" id="skillBarsList"></div>
         </div>
 
@@ -198,27 +283,44 @@
             <span class="mono" id="planHabitCount">0 tracked</span>
           </div>
           <div class="card-title-light" id="planTitle" style="margin-top:6px;">Start Training</div>
-          <div class="card-text-light" id="planBody">Play a quick game or finish 5 puzzles so I can detect your real habits and build your personal plan.</div>
+          <div class="card-text-light" id="planBody">Play a game or run puzzles so I map your real habits.</div>
+          <div class="card-text-light" id="speedInsightText" style="margin-top:7px; padding-top:7px; border-top:1px solid var(--border); color:var(--gold);"></div>
           <div class="coach-actions">
             <button class="btn primary" id="btnTrainWeakness">🎯 Train Weak Spot</button>
-            <button class="btn" id="btnResetProfile">↺ Reset Profile</button>
+            <button class="btn" id="btnResetProfile">Reset Profile</button>
           </div>
         </div>
 
         <div class="card">
           <div class="coach-head">
-            <span class="card-title-light">My Mistakes Vault</span>
+            <span class="card-title-light">Spaced-Repetition Mistakes Vault</span>
             <span class="mono" id="mistakesCountLabel">0 saved</span>
           </div>
-          <div class="card-text-light">Every mistake from your games lands here so you can replay it until you master it.</div>
+          <div class="card-text-light">Your real game blunders reappear on a smart schedule until you master them.</div>
           <div id="mistakesList"></div>
+        </div>
+
+        <div class="card">
+          <div class="coach-head">
+            <span class="card-title-light">Recent Games</span>
+            <span class="mono" id="gamesCountLabel">0 played</span>
+          </div>
+          <div id="gameHistoryList"></div>
         </div>
       </section>
 
       <!-- Settings Tab -->
       <section class="card hidden" id="settingsView">
-        <div class="card-title-light">Coach &amp; App Settings</div>
+        <div class="card-title-light">Coach &amp; Experience Settings</div>
 
+        <div class="toggle-row">
+          <span>Blunder Guard ("Wait — look again")</span>
+          <input type="checkbox" id="toggleBlunderGuard" checked />
+        </div>
+        <div class="toggle-row">
+          <span>Opponent Threat Arrow (red)</span>
+          <input type="checkbox" id="toggleThreat" checked />
+        </div>
         <div class="toggle-row">
           <span>Study Mode (concept before arrow)</span>
           <input type="checkbox" id="toggleStudyMode" checked />
@@ -228,12 +330,12 @@
           <input type="checkbox" id="toggleGrading" checked />
         </div>
         <div class="toggle-row">
-          <span>Vision X-Ray (hanging pieces)</span>
-          <input type="checkbox" id="toggleVision" />
-        </div>
-        <div class="toggle-row">
           <span>Sound Effects</span>
           <input type="checkbox" id="toggleSound" checked />
+        </div>
+        <div class="toggle-row">
+          <span>Haptic Vibration</span>
+          <input type="checkbox" id="toggleHaptics" checked />
         </div>
         <div class="toggle-row">
           <span>Show Legal Move Dots</span>
@@ -241,27 +343,53 @@
         </div>
 
         <div class="field">
+          <label for="visionModeSelect">Vision X-Ray Mode</label>
+          <select id="visionModeSelect">
+            <option value="hanging" selected>True Hanging Pieces (Smart)</option>
+            <option value="all">All Attacked Pieces</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="timerModeSelect">Focus Clock / Pace Mode</label>
+          <select id="timerModeSelect">
+            <option value="stopwatch" selected>Live Think Timer (no limit)</option>
+            <option value="soft30">30s Soft Focus Guide</option>
+            <option value="blitz5">5 + 0 Blitz Clock</option>
+            <option value="rapid10">10 + 0 Rapid Clock</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="pieceStyleSelect">Piece Style</label>
+          <select id="pieceStyleSelect">
+            <option value="classic" selected>Classic Tournament</option>
+            <option value="bold">Bold High-Contrast</option>
+          </select>
+        </div>
+
+        <div class="field">
           <label>Board Theme</label>
           <div class="theme-grid" id="themeGrid"></div>
         </div>
 
-        <div class="card" style="margin-top:14px; background: var(--surface-2);">
+        <div class="card" style="background: var(--surface-2);">
           <div class="coach-head">
-            <span class="coach-badge grade-best">Auto-Update</span>
-            <span class="mono" id="settingsVersionText">v2.2.0</span>
+            <span class="coach-badge grade-best">Zero-Tap Auto-Update</span>
+            <span class="mono" id="settingsVersionText">v3.0.0</span>
           </div>
           <div class="card-text-light" id="settingsUpdateStatus">
-            Your app updates automatically with zero tapping whenever a new improvement is pushed.
+            Silently updates itself from GitHub Pages while preserving your live game.
           </div>
           <div class="coach-actions">
-            <button class="btn primary" id="btnCheckUpdates">Check Updates</button>
+            <button class="btn primary" id="btnCheckUpdates">Check Now</button>
             <button class="btn" id="btnInstallSettings">Add to Home</button>
           </div>
         </div>
       </section>
     </main>
 
-    <!-- Bottom Tab Bar -->
+    <!-- Bottom Navigation -->
     <nav class="bottom-nav">
       <button class="nav-item active" data-tab="play">
         <span class="nav-icon">♟️</span>
@@ -271,13 +399,13 @@
         <span class="nav-icon">🎯</span>
         <span>Coach</span>
       </button>
+      <button class="nav-item" data-tab="train">
+        <span class="nav-icon">🏋️</span>
+        <span>Train</span>
+      </button>
       <button class="nav-item" data-tab="analyze">
         <span class="nav-icon">🧠</span>
-        <span>Analyze</span>
-      </button>
-      <button class="nav-item" data-tab="puzzles">
-        <span class="nav-icon">🧩</span>
-        <span>Puzzles</span>
+        <span>Review</span>
       </button>
       <button class="nav-item" data-tab="settings">
         <span class="nav-icon">⚙️</span>
@@ -294,15 +422,40 @@
     </div>
   </div>
 
-  <!-- Game Over Modal -->
+  <!-- Blunder Guard Modal -->
+  <div id="blunderGuardModal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="coach-badge grade-blunder">Blunder Guard</div>
+      <div class="card-title-light" style="margin-top:8px; font-size:18px;">Wait — look closer!</div>
+      <div class="card-text-light" id="blunderGuardText" style="margin-top:6px;"></div>
+      <div class="coach-actions" style="margin-top:14px;">
+        <button class="btn primary" id="btnBgRetry">Think Again</button>
+        <button class="btn danger" id="btnBgProceed">Play Anyway</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Post-Game Coach Report Modal -->
   <div id="gameOverModal" class="modal-backdrop hidden">
     <div class="modal">
-      <div class="coach-badge grade-best" id="gameOverBadge">Game Over</div>
-      <div class="card-title-light" id="gameOverTitle" style="margin-top:10px; font-size:20px;">Checkmate!</div>
-      <div class="card-text-light" id="gameOverText" style="margin-top:6px;"></div>
-      <div class="coach-actions" style="margin-top:14px;">
-        <button class="btn primary" id="btnGameOverNew">Play Again</button>
-        <button class="btn" id="btnGameOverClose">Review Board</button>
+      <div class="coach-badge grade-best" id="gameOverBadge">Post-Game Report</div>
+      <div class="card-title-light" id="gameOverTitle" style="margin-top:8px; font-size:20px;">Checkmate!</div>
+      <div class="stats-grid" style="margin-top:10px;">
+        <div class="stat-box">
+          <span class="stat-label">ACCURACY</span>
+          <span class="stat-value" id="reportAccVal">—</span>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">PERF RATING</span>
+          <span class="stat-value" id="reportPerfVal">—</span>
+        </div>
+      </div>
+      <svg class="eval-graph-svg" id="reportEvalGraph" viewBox="0 0 320 88" preserveAspectRatio="none"></svg>
+      <div class="card-text-light" id="gameOverText" style="text-align:left;"></div>
+      <div class="coach-actions" style="margin-top:12px;">
+        <button class="btn gold hidden" id="btnReportDrill">Fix Turning Pt</button>
+        <button class="btn primary" id="btnGameOverNew">New Game</button>
+        <button class="btn" id="btnGameOverClose">Close</button>
       </div>
     </div>
   </div>
@@ -310,6 +463,8 @@
   <script src="./chess-engine.js"></script>
   <script src="./coach-brain.js"></script>
   <script src="./puzzles.js"></script>
+  <script src="./openings.js"></script>
+  <script src="./endgames.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>
