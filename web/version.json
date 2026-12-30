@@ -1,6 +1,6 @@
 {
-  "version": "8.0.0",
-  "build": "v8-live-coach",
-  "updatedAt": "2026-12-30T11:28:00Z",
-  "notes": "ChessCoach Pro v8.0: True two-way Live Voice (Gemini Live 1 WebSocket), Smart Silence, and personal Coach Memory between games."
+  "version": "9.0.0",
+  "build": "v9-beginner-coach",
+  "updatedAt": "2026-12-30T11:45:00Z",
+  "notes": "ChessCoach Pro v9.0: Beginner-first Opening Principle Guardian, plain-English explanations, fixed move-2 label, Fool's Mate Blunder Guard."
 }

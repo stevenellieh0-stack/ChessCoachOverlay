@@ -658,7 +658,19 @@
         $('openingChip').textContent = 'Vision Speed';
       }
     } else {
-      $('openingChip').textContent = E.detectOpening(uciList);
+      const detected = E.detectOpening(uciList);
+      if (detected === 'Middlegame / Custom') {
+        const pieceCount = s.board.filter(Boolean).length;
+        $('openingChip').textContent = history.length === 0
+          ? 'Starting Position'
+          : pieceCount <= 12
+            ? 'Endgame'
+            : history.length <= 14
+              ? 'Opening Phase'
+              : 'Middlegame';
+      } else {
+        $('openingChip').textContent = detected;
+      }
     }
 
     $('turnBadge').textContent = s.turn === 'w' ? 'White to move' : 'Black to move';
@@ -784,6 +796,112 @@
       const sqNow = $('boardGrid')?.querySelector(`[data-idx="${toIdx}"]`);
       if (sqNow) sqNow.classList.remove('slide-dest-hide');
     }, 205);
+  }
+
+  // Convert cryptic algebraic notation into friendly plain English for beginners
+  function humanizeChessText(raw) {
+    if (!raw) return '';
+    const pieceNames = { K: 'king', Q: 'queen', R: 'rook', B: 'bishop', N: 'knight' };
+    return String(raw)
+      .replace(/\bO-O-O\b/g, 'castle queenside')
+      .replace(/\bO-O\b/g, 'castle kingside')
+      .replace(/\b([KQRBN])([a-h]?[1-8]?)(x?)([a-h][1-8])([+#]?)\b/g, (_, p, from, cap, sq) => {
+        return `${pieceNames[p]} ${cap ? 'takes' : 'to'} ${sq}`;
+      });
+  }
+
+  // Catch classic beginner opening mistakes even before the opponent punishes them
+  function detectOpeningPrincipleMistake(beforeState, move, san, hist) {
+    if (tab !== 'play' || hist.length > 12) return null;
+    const piece = beforeState.board[move.from];
+    if (!piece) return null;
+    const color = beforeState.turn;
+    const toFile = move.to % 8;
+    const toRank = Math.floor(move.to / 8);
+    const fromRank = Math.floor(move.from / 8);
+    const isCapture = !!beforeState.board[move.to] || !!move.ep;
+    const inCheck = E.isInCheck(beforeState, color);
+    if (inCheck || isCapture) return null;
+
+    // 1. Fool's Mate / f-pawn & g-pawn king exposure
+    const fFile = 5;
+    const gFile = 6;
+    const kingHome = color === 'w' ? 60 : 4;
+    const kingOnHome = beforeState.board[kingHome]?.type === 'k' && beforeState.board[kingHome]?.color === color;
+    const fPawnMovedAlready = hist.some((h) => h.stateBefore.turn === color && h.stateBefore.board[h.move.from]?.type === 'p' && (h.move.from % 8) === fFile);
+
+    if (kingOnHome && piece.type === 'p' && (move.from % 8) === gFile && Math.abs(toRank - fromRank) >= 1 && hist.length <= 8) {
+      if (fPawnMovedAlready || Math.abs(toRank - fromRank) === 2) {
+        return {
+          badge: '⚠ King Danger',
+          title: 'Your king is wide open!',
+          text: fPawnMovedAlready
+            ? 'Pushing both your f- and g-pawns opens a direct checkmate highway to your king (Fool\'s Mate!). Bring out a knight or bishop and castle instead.'
+            : 'Pushing your g-pawn early leaves holes around your king. Keep those pawns protecting your king and fight for the middle squares first.',
+          cls: 'grade-blunder',
+          severe: true
+        };
+      }
+    }
+    if (kingOnHome && piece.type === 'p' && (move.from % 8) === fFile && hist.length <= 10) {
+      return {
+        badge: '⚠ Principle',
+        title: 'Don\'t move your f-pawn early',
+        text: 'That pawn is your king\'s shield. Opening it early lets the enemy queen or bishop attack straight at your king. Move your middle pawns (e or d) or a knight instead.',
+        cls: 'grade-mistake',
+        severe: false
+      };
+    }
+
+    // 2. Side pawn (a/h) pushed too early
+    if (piece.type === 'p' && (toFile === 0 || toFile === 7) && hist.length <= 6) {
+      return {
+        badge: '💡 Principle',
+        title: 'Control the center first',
+        text: 'Side pawns don\'t help fight for the middle of the board. Start with your e- or d-pawn, then wake up your knights and bishops.',
+        cls: 'grade-inacc',
+        severe: false
+      };
+    }
+
+    // 3. Early Queen raid while minor pieces sleep
+    if (piece.type === 'q' && hist.length <= 8) {
+      const minorHomeRank = color === 'w' ? 7 : 0;
+      const minorsStillHome = [1, 2, 5, 6].filter((f) => {
+        const p = beforeState.board[minorHomeRank * 8 + f];
+        return p && p.color === color && (p.type === 'n' || p.type === 'b');
+      }).length;
+      if (minorsStillHome >= 3) {
+        return {
+          badge: '⚠ Principle',
+          title: 'Queen out too early',
+          text: 'Your queen is super valuable — bringing her out before your knights and bishops lets your opponent chase her around and get ahead for free.',
+          cls: 'grade-inacc',
+          severe: false
+        };
+      }
+    }
+
+    // 4. Moving the same minor piece twice in the opening
+    if ((piece.type === 'n' || piece.type === 'b') && hist.length <= 10) {
+      const movedSameBefore = hist.some((h) => h.stateBefore.turn === color && h.move.to === move.from && h.stateBefore.board[h.move.from]?.type === piece.type);
+      const minorHomeRank = color === 'w' ? 7 : 0;
+      const minorsStillHome = [1, 2, 5, 6].filter((f) => {
+        const p = beforeState.board[minorHomeRank * 8 + f];
+        return p && p.color === color && (p.type === 'n' || p.type === 'b');
+      }).length;
+      if (movedSameBefore && minorsStillHome >= 2) {
+        return {
+          badge: '💡 Principle',
+          title: 'Wake up your whole team',
+          text: 'Try not to move the same piece twice while your other knights and bishops are still asleep at home. Bring out a new helper!',
+          cls: 'grade-inacc',
+          severe: false
+        };
+      }
+    }
+
+    return null;
   }
 
   function setCoachCard(badge, title, text, badgeCls = '', alert = false) {
@@ -1054,19 +1172,36 @@
 
         if (evalSeq === playerEvalSeq) {
           latestAnalysis = res.after;
+          const principle = detectOpeningPrincipleMistake(beforeState, move, san, history.slice(0, -1));
           const paceNote = rushed && res.grade.loss >= 100
-            ? ` (Moved in ${(moveTimeMs / 1000).toFixed(1)}s — pause 2s!)` : '';
-          const text = res.grade.loss <= 55
-            ? (isBook
-              ? ((openingName && openingName !== 'Middlegame / Custom' && openingName !== 'Starting Position')
-                ? `Solid book move in the ${openingName}.`
-                : `Strong opening principle — fighting for the center early!`)
-              : rushed ? `${san} looks okay, just take a calm breath before moving so fast.` : `${san} keeps your position strong!`)
-            : `${consequenceText}${paceNote}`;
+            ? ` (You moved in ${(moveTimeMs / 1000).toFixed(1)}s — take a breath next turn!)` : '';
+          const humanConsequence = humanizeChessText(consequenceText);
 
-          if (alert) playSound('blunder');
+          let cardBadge = `${res.grade.code} ${res.grade.label}`;
+          let cardTitle = humanizeChessText(san);
+          let cardCls = res.grade.cls;
+          let cardAlert = alert;
+          let text = '';
+
+          if (principle && res.grade.loss < 220) {
+            cardBadge = principle.badge;
+            cardTitle = principle.title;
+            cardCls = principle.cls;
+            cardAlert = principle.severe;
+            text = principle.text + paceNote;
+          } else if (res.grade.loss <= 55) {
+            text = isBook
+              ? ((openingName && openingName !== 'Middlegame / Custom' && openingName !== 'Starting Position')
+                ? `Solid opening move in the ${openingName}.`
+                : `Strong start — fighting for the middle of the board!`)
+              : rushed ? `${humanizeChessText(san)} looks fine — just pause a second before moving so fast.` : `${humanizeChessText(san)} keeps you in a good spot.`;
+          } else {
+            text = `${humanConsequence}${paceNote}`;
+          }
+
+          if (cardAlert) playSound('blunder');
           if (res.grade.cls === 'grade-brilliant') playSound('brilliant');
-          setCoachCard(`${res.grade.code} ${res.grade.label}`, san, text, res.grade.cls, alert);
+          setCoachCard(cardBadge, cardTitle, text, cardCls, cardAlert);
 
           if (res.consequence?.replyLine?.length && res.grade.loss >= 60) {
             setShowLineBar(afterFen, res.consequence.replyLine);
@@ -1076,20 +1211,20 @@
             setShowLineBar('', []);
           }
 
-          // Smart Silence: only speak when something actually matters (never spam routine moves!)
+          // Smart Silence: only speak when something actually matters (including beginner principle mistakes!)
           const autoVoice = window.VoiceCoach?.hasKey() && window.VoiceCoach.getPrefs().autoSpeak;
           const liveOn = !!window.LiveVoice?.isConnected?.();
           if ((autoVoice || liveOn) && !gameEnded) {
             const isGreat = res.grade.cls === 'grade-brilliant' || res.grade.cls === 'grade-great';
             const sharpRushed = moveTimeMs > 0 && moveTimeMs < 2200 && plyCount >= 6 && res.grade.loss >= 65;
-            const shouldSpeakMove = alert || isGreat || sharpRushed || check || (isCap && res.grade.loss >= 80);
+            const shouldSpeakMove = cardAlert || !!principle || isGreat || sharpRushed || check || (isCap && res.grade.loss >= 80);
             if (shouldSpeakMove) {
-              playerCommentUrgent = alert || isGreat;
-              const moveQuality = res.grade.cls === 'grade-blunder' ? 'blunder'
-                : res.grade.cls === 'grade-mistake' ? 'mistake'
+              playerCommentUrgent = cardAlert || !!principle || isGreat;
+              const moveQuality = cardAlert ? 'blunder'
+                : principle ? 'mistake'
                   : res.grade.cls === 'grade-brilliant' ? 'brilliant'
                     : res.grade.cls === 'grade-great' ? 'great' : 'good';
-              runVoiceCoach('moveComment', `${san}: ${text}`, true, '', {
+              runVoiceCoach('moveComment', text, true, '', {
                 lastMoveSan: san,
                 moveQuality,
                 isOpening: isOpeningPhase,
