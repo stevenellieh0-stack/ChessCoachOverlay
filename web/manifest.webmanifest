@@ -1,0 +1,19 @@
+{
+  "name": "ChessCoach Pro",
+  "short_name": "ChessCoach",
+  "description": "Auto-updating interactive chess coach with live engine hints, concept-first tips, move grading, openings, and tactics puzzles.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0d1218",
+  "theme_color": "#0d1218",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
