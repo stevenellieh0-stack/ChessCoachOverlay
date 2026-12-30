@@ -10,6 +10,7 @@ const CORE_ASSETS = [
   './openings.js',
   './endgames.js',
   './voice-coach.js',
+  './live-voice.js',
   './app.js',
   './icon.svg',
   './manifest.webmanifest'

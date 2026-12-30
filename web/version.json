@@ -1,6 +1,6 @@
 {
-  "version": "7.1.0",
-  "build": "v71-always-voice",
-  "updatedAt": "2026-12-30T11:15:00Z",
-  "notes": "ChessCoach Pro v7.1: Guaranteed auto-speak via 1-call Gemini 3.8 TTS preload and automatic direct-TTS fallback whenever text generation fails or times out."
+  "version": "8.0.0",
+  "build": "v8-live-coach",
+  "updatedAt": "2026-12-30T11:28:00Z",
+  "notes": "ChessCoach Pro v8.0: True two-way Live Voice (Gemini Live 1 WebSocket), Smart Silence, and personal Coach Memory between games."
 }

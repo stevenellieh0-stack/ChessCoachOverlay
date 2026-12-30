@@ -1076,12 +1076,13 @@
             setShowLineBar('', []);
           }
 
-          // Automatic real human voice coaching across openings, good moves, blunders & mentality
+          // Smart Silence: only speak when something actually matters (never spam routine moves!)
           const autoVoice = window.VoiceCoach?.hasKey() && window.VoiceCoach.getPrefs().autoSpeak;
-          if (autoVoice && !gameEnded) {
+          const liveOn = !!window.LiveVoice?.isConnected?.();
+          if ((autoVoice || liveOn) && !gameEnded) {
             const isGreat = res.grade.cls === 'grade-brilliant' || res.grade.cls === 'grade-great';
-            const playerMoveIdx = Math.ceil(plyCount / 2);
-            const shouldSpeakMove = alert || isGreat || rushed || isCap || check || isCastle || isOpeningPhase || (playerMoveIdx % 2 === 1);
+            const sharpRushed = moveTimeMs > 0 && moveTimeMs < 2200 && plyCount >= 6 && res.grade.loss >= 65;
+            const shouldSpeakMove = alert || isGreat || sharpRushed || check || (isCap && res.grade.loss >= 80);
             if (shouldSpeakMove) {
               playerCommentUrgent = alert || isGreat;
               const moveQuality = res.grade.cls === 'grade-blunder' ? 'blunder'
@@ -1092,7 +1093,7 @@
                 lastMoveSan: san,
                 moveQuality,
                 isOpening: isOpeningPhase,
-                rushed,
+                rushed: sharpRushed,
                 moveTimeSec: moveTimeMs > 0 ? (moveTimeMs / 1000).toFixed(1) : ''
               });
             }
@@ -2385,6 +2386,62 @@
       if (e.key === 'Enter') submitCoachChat();
     });
 
+    // --- Live Two-Way Voice Call (Gemini Live 1 WebSocket) ---
+    const LV = window.LiveVoice;
+    const micBtn = $('btnLiveMic');
+    if (LV && micBtn) {
+      LV.onEvent((st, extra = {}) => {
+        micBtn.classList.toggle('connecting', st === 'connecting');
+        micBtn.classList.toggle('live', st === 'live');
+        if (st === 'live') {
+          if (extra.speaking === true) {
+            $('coachAvatar').classList.add('speaking');
+            $('coachWave').classList.remove('hidden');
+            $('headerVoiceWave').classList.remove('hidden');
+            $('headerVoiceLabel').textContent = 'Live';
+          } else if (extra.speaking === false) {
+            $('coachAvatar').classList.remove('speaking');
+            $('coachWave').classList.add('hidden');
+            $('headerVoiceWave').classList.add('hidden');
+            $('headerVoiceLabel').textContent = 'Listening';
+          }
+          if (extra.transcript && extra.source === 'model') {
+            setCoachCard(`${getCoachName()} • LIVE`, 'Live Coaching', extra.transcript, 'grade-best');
+          }
+        } else if (st === 'connecting') {
+          $('headerVoiceLabel').textContent = 'Connecting...';
+        } else {
+          $('coachAvatar').classList.remove('speaking');
+          $('coachWave').classList.add('hidden');
+          $('headerVoiceWave').classList.add('hidden');
+          $('headerVoiceLabel').textContent = VC?.hasKey() ? VC.getPersona().name : 'Voice off';
+        }
+      });
+
+      micBtn.addEventListener('click', async () => {
+        VC?.unlockAudio?.();
+        if (LV.isConnected() || LV.getStatus() === 'connecting') {
+          LV.disconnect();
+          return;
+        }
+        if (!VC?.hasKey()) {
+          openVoiceModal('Connect your Gemini API key first to talk live with Coach!');
+          return;
+        }
+        VC?.stopAudio?.();
+        const profile = B.load();
+        const mem = B.getCoachMemoryBrief(profile);
+        try {
+          await LV.connect({
+            memoryBrief: mem,
+            initialGreeting: `The student just opened a live voice call. Current opening: ${E.detectOpening(history.map((h) => h.uci))}, turn: ${state.turn === 'w' ? 'White' : 'Black'}. Say a quick, warm 1-sentence hello ready to coach!`
+          });
+        } catch (err) {
+          setCoachCard('Live Voice', 'Mic / Live unavailable', err.message, 'grade-inacc', true);
+        }
+      });
+    }
+
     syncVoiceStatusUi();
   }
 
@@ -2408,6 +2465,24 @@
     const hanging = E.hangingPieces(s, s.turn).map((h) => `${h.piece} on ${h.name}`).join(', ');
     const recentMoves = history.slice(-6).map((h) => h.san).join(' ');
     const opening = E.detectOpening(history.map((h) => h.uci));
+    const memoryBrief = B.getCoachMemoryBrief(profile);
+
+    // If Live two-way voice is connected, push the sharp moment straight in (<1s instant voice!)
+    if (window.LiveVoice?.isConnected?.()) {
+      const livePrompt = mode === 'chat'
+        ? `Student asks: "${userQuestion}". Board FEN: ${E.toFen(s)}, opening: ${opening}.`
+        : mode === 'moveComment'
+          ? `Student played ${extra.lastMoveSan || ''} (${extra.moveQuality || 'move'}, ${extra.moveTimeSec || '?'}s). ${alertText || ''}. Give a sharp 1-sentence coaching reaction — no spoiler move list.`
+          : mode === 'opponentMove'
+            ? `Opponent played ${extra.lastMoveSan || ''}. Hint at the real danger or plan conceptually in 1 sentence.`
+            : mode === 'gameOver'
+              ? `Game just ended (${extra.result || ''}, ${extra.reason || ''}, accuracy ${extra.accuracy || '?'}%). Give a sharp 2-sentence wrap-up.`
+              : mode === 'evalReport'
+                ? `3-game evaluation finished! Mentality: ${extra.mentality}. Rating ~${extra.elo}. Avg acc ${extra.accuracy}%. Plan: ${extra.planText}. Read their verdict warmly in 3 short sentences.`
+                : `Board update (${opening}, ${s.turn === 'w' ? 'White' : 'Black'} to move). ${alertText || ''}`;
+      window.LiveVoice.sendText(livePrompt);
+      return;
+    }
 
     if (!isAuto) {
       setCoachCard('Thinking', `${getCoachName()} reading the board...`, 'Analyzing your position, habits, and question...');
@@ -2461,6 +2536,7 @@
         topHabit: habit ? `${habit.label} (${habit.count}x)` : 'none yet',
         alertText: alertText || $('coachText').textContent,
         fallbackText,
+        memoryBrief,
         ...extra
       }, (readyText) => {
         if (epoch !== gameEpoch && mode !== 'evalReport' && mode !== 'gameOver') return;

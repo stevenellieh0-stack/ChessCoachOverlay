@@ -793,6 +793,29 @@
     };
   }
 
+  function getCoachMemoryBrief(profile) {
+    const p = profile || load();
+    const parts = [];
+    const last = (p.games || [])[0];
+    if (last) {
+      parts.push(`Last game: ${last.result} (${last.accuracy}% acc, ${last.opening || 'game'}).`);
+      if (last.turningPoint?.san) {
+        parts.push(`Last big turning point: ${last.turningPoint.san} dropped ~${(last.turningPoint.loss / 100).toFixed(1)} pawns.`);
+      }
+    }
+    const habit = getTopHabit(p);
+    if (habit) parts.push(`Top repeated habit: ${habit.label} (${habit.count}x).`);
+    const sp = p.speed || {};
+    if (sp.fastMoves >= 3) {
+      const fastRate = Math.round((sp.fastBlunders / sp.fastMoves) * 100);
+      const avgGood = sp.goodTimeCnt ? (sp.goodTimeSum / sp.goodTimeCnt / 1000).toFixed(1) : '?';
+      parts.push(`Speed vs mistakes: ${fastRate}% blunder rate on fast moves (<2.5s), avg good move ${avgGood}s.`);
+    }
+    const weakest = getWeakestArea(p);
+    parts.push(`Weakest skill: ${weakest.title} (${weakest.score}/100).`);
+    return parts.join(' ');
+  }
+
   function resetProfile() {
     const fresh = defaultProfile();
     save(fresh);
@@ -826,6 +849,7 @@
     getEvaluationSummary,
     getEvalGameConfig,
     pickNextSession,
+    getCoachMemoryBrief,
     resetProfile
   };
 })(typeof window !== 'undefined' ? window : self);

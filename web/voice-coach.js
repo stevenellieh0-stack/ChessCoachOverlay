@@ -327,7 +327,8 @@ Live Context:
 - Engine idea (DO NOT blurt out directly unless explaining a mistake/report): ${ctx.bestSan || 'n/a'} (${ctx.bestConcept || ''})
 - Hidden threat awareness (hint conceptually, never spoil exact coordinates if opponentMove/think): ${ctx.threatText || 'none urgent'}
 - Hanging pieces: ${ctx.hangingText || 'none'}
-- Profile: ~${ctx.elo || 900}, weakest area: ${ctx.weakestSkill || 'tactics'}, habit: ${ctx.topHabit || 'none yet'}, alert: ${ctx.alertText || 'none'}`;
+- Profile: ~${ctx.elo || 900}, weakest area: ${ctx.weakestSkill || 'tactics'}, habit: ${ctx.topHabit || 'none yet'}, alert: ${ctx.alertText || 'none'}
+- Personal memory of recent games: ${ctx.memoryBrief || 'first session — learn how this student thinks'}`;
 
     let lastErr = null;
     for (let i = 0; i < TEXT_MODELS.length; i++) {

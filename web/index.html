@@ -179,9 +179,16 @@
             <button class="voice-chip-btn" id="btnAskOpening">📖 Opening plan</button>
             <button class="voice-chip-btn" id="btnAskExplain">💡 What changed?</button>
           </div>
-          <div style="display:flex; gap:6px; margin-top:8px;" id="coachChatRow">
-            <input id="coachQuestionInput" type="text" placeholder="Talk to Coach..." style="flex:1; background:var(--surface-2); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:9px 11px; font-size:12.5px;" />
-            <button class="pill-btn emerald" id="btnAskSend" style="padding:0 15px;">Ask</button>
+          <div style="display:flex; gap:6px; margin-top:8px; align-items:center;" id="coachChatRow">
+            <button class="live-mic-btn" id="btnLiveMic" title="Start live two-way voice call with Coach" aria-label="Live Mic">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                <line x1="12" x2="12" y1="19" y2="22"/>
+              </svg>
+            </button>
+            <input id="coachQuestionInput" type="text" placeholder="Talk live or type to Coach..." style="flex:1; background:var(--surface-2); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:9px 11px; font-size:12.5px;" />
+            <button class="pill-btn emerald" id="btnAskSend" style="padding:0 15px; height:36px;">Ask</button>
           </div>
         </section>
 
@@ -697,6 +704,7 @@
   <script src="./openings.js"></script>
   <script src="./endgames.js"></script>
   <script src="./voice-coach.js"></script>
+  <script src="./live-voice.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>
