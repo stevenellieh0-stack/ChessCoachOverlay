@@ -34,7 +34,7 @@ self.onmessage = function (ev) {
 
         const grade = E.gradeMove(before.evalCp, after.evalCp, state.turn, { isBook, isBrilliant, isGreat });
         const consequence = grade.loss >= 65
-          ? E.exactConsequenceReason(state, move, after.evalCp, before)
+          ? E.exactConsequenceReason(state, move, after.evalCp, before, after)
           : null;
         const threat = E.findOpponentThreat(afterState);
         result = { before, after, grade, consequence, threat };

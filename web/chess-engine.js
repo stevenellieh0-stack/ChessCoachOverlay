@@ -1289,13 +1289,13 @@
     return { code: '??', label: 'Blunder', cls: 'grade-blunder', loss: Math.round(rawLoss), wpLoss };
   }
 
-  function exactConsequenceReason(stateBefore, movePlayed, afterEvalCp, bestAnalysis) {
+  function exactConsequenceReason(stateBefore, movePlayed, afterEvalCp, bestAnalysis, afterAnalysis = null) {
     const moverColor = stateBefore.turn;
     const afterPlayed = applyMoveRaw(stateBefore, movePlayed);
     const hangingAfter = hangingPieces(afterPlayed, moverColor);
-    const bestReply = analyze(afterPlayed, 2, 120);
+    const bestReply = afterAnalysis && afterAnalysis.tip ? afterAnalysis : analyze(afterPlayed, 2, 120);
     const replySan = bestReply.tip?.san || '';
-    const replyLine = bestReply.pvSan?.slice(0, 3).join(' ') || replySan;
+    const replyLine = bestReply.pvSan?.slice(0, 3).join(' → ') || replySan;
 
     const toHanging = hangingAfter.find((h) => h.sq === movePlayed.to);
     if (toHanging && toHanging.piece !== 'p') {

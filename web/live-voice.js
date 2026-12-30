@@ -129,6 +129,7 @@
     micProc.onaudioprocess = (ev) => {
       if (!ws || ws.readyState !== WebSocket.OPEN) return;
       const input = ev.inputBuffer.getChannelData(0);
+      if (ws.bufferedAmount > 65536) return;
       const pcmBytes = downsampleTo16kPcm(input, micCtx.sampleRate);
       if (!pcmBytes) return;
       ws.send(JSON.stringify({
@@ -167,6 +168,9 @@
     const VC = root.VoiceCoach;
     const apiKey = VC?.getApiKey?.() || '';
     if (!apiKey) throw new Error('Connect your Gemini API key in Settings first.');
+    if (VC?.isQuotaPaused?.()) {
+      throw new Error(`Quota paused ${VC.getQuotaWaitSec()}s to save your key limit. Stockfish 19 & text coaching are still live!`);
+    }
     disconnect();
 
     emit('connecting');
@@ -277,12 +281,18 @@ Rules:
         ws = null;
         stopMic();
         clearPlaybackQueue();
+        const reasonStr = String(ev.reason || '');
+        const hitQuota = /quota|rate limit|resource_exhausted|429/i.test(reasonStr) || ev.code === 1011;
+        if (hitQuota) VC?.tripQuotaCooldown?.(30);
         if (!settled) {
           settled = true;
-          emit('error', { message: `Live voice closed (${ev.code}).` });
-          reject(new Error(`Live voice closed (${ev.code}).`));
+          const msg = hitQuota
+            ? 'Gemini Live quota reached — pausing voice 30s. Text & Stockfish 19 stay active!'
+            : `Live voice closed (${ev.code}).`;
+          emit('error', { message: msg });
+          reject(new Error(msg));
         } else if (wasLive) {
-          emit('off');
+          emit(hitQuota ? 'error' : 'off', hitQuota ? { message: 'Live quota hit — paused 30s.' } : {});
         }
       };
     });

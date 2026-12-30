@@ -659,6 +659,10 @@ Live Context:
     }
   }
 
+  function tripQuotaCooldown(sec = 30) {
+    quotaCooldownUntil = Math.max(quotaCooldownUntil, Date.now() + sec * 1000);
+  }
+
   root.VoiceCoach = {
     PERSONAS,
     TEXT_MODELS,
@@ -680,6 +684,7 @@ Live Context:
     getPhase: () => phase,
     isQuotaPaused,
     getQuotaWaitSec,
+    tripQuotaCooldown,
     getLastError: () => lastError,
     stopAudio,
     generateCoachScript,

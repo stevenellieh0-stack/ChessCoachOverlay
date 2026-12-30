@@ -259,8 +259,8 @@
     const legal = E.legalMoves(state);
     if (!legal.length) return terminalAnalysis(state);
 
-    const depth = opts.depth || 11;
-    const movetime = opts.movetime || 280;
+    const depth = opts.depth || 12;
+    const movetime = opts.movetime || 340;
     const multipv = Math.min(opts.multipv || 2, legal.length);
     const goCmd = opts.depthOnly ? `go depth ${depth}` : `go depth ${depth} movetime ${movetime}`;
 
@@ -384,7 +384,7 @@
 
     const grade = E.gradeMove(before.evalCp, after.evalCp, state.turn, { isBook, isBrilliant, isGreat });
     const consequence = grade.loss >= 65
-      ? E.exactConsequenceReason(state, move, after.evalCp, before)
+      ? E.exactConsequenceReason(state, move, after.evalCp, before, after)
       : null;
     const threat = E.findOpponentThreat(afterState);
 

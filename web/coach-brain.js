@@ -178,7 +178,7 @@
     const today = todayStr();
     if (p.daily.lastActiveDate !== today) {
       const yest = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
-      p.daily.streak = (p.daily.lastActiveDate === yest) ? p.daily.streak + 1 : Math.max(1, p.daily.streak === 0 ? 1 : 1);
+      p.daily.streak = (p.daily.lastActiveDate === yest) ? p.daily.streak + 1 : 1;
       p.daily.lastActiveDate = today;
     }
   }
@@ -282,20 +282,29 @@
       if (category === 'endgameSlip') p.skills.endgame = clamp(p.skills.endgame - pen);
       if (category === 'rushing') p.habits.rushing += 0; // already tracked above
 
-      if (bestMove && grade.loss >= 85) {
+      if (bestMove && grade.loss >= 70) {
         const metaInfo = HABIT_META[category];
-        const reason = meta.consequenceText || bestAnalysis?.tip?.hint || metaInfo.advice;
+        const reason = meta.humanReason || meta.consequenceText || bestAnalysis?.tip?.hint || metaInfo.advice;
+        const isMateLoss = grade.loss >= 50000;
         const entry = {
           id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           fen: engine.toFen(stateBefore),
+          playedUci: engine.toUci(movePlayed),
           playedSan,
+          playedPlain: meta.playedPlain || playedSan,
+          moveNum: meta.moveNum || stateBefore.fullmove || 1,
           bestUci: engine.toUci(bestMove),
           bestSan: bestAnalysis?.tip?.san || engine.toSan(stateBefore, bestMove),
+          bestPlain: meta.bestPlain || (bestAnalysis?.tip?.san || ''),
           bestLine: bestAnalysis?.pv || [engine.toUci(bestMove)],
+          pv: bestAnalysis?.pv || [engine.toUci(bestMove)],
+          clue: meta.clue || bestAnalysis?.tip?.hint || metaInfo.advice,
+          pieceClue: meta.pieceClue || '',
           category,
-          categoryLabel: metaInfo.label,
+          categoryLabel: isMateLoss ? 'Mate Missed' : metaInfo.label,
           reason,
           loss: Math.round(grade.loss),
+          isMateLoss,
           moveTimeMs,
           mastered: false,
           streak: 0,
@@ -426,6 +435,8 @@
       perfRating: summary.perfRating || p.elo,
       moves: summary.moves || 0,
       turningPoint: summary.turningPoint || null,
+      keyMistakes: Array.isArray(summary.keyMistakes) ? summary.keyMistakes.slice(0, 3) : [],
+      reviewText: summary.reviewText || '',
       evals: summary.evals || [],
       focusHabit: summary.focusHabit || '',
       pgn: summary.pgn || ''
@@ -805,7 +816,10 @@
     if (last) {
       parts.push(`Last game: ${last.result} (${last.accuracy}% acc, ${last.opening || 'game'}).`);
       if (last.turningPoint?.san) {
-        parts.push(`Last big turning point: ${last.turningPoint.san} dropped ~${(last.turningPoint.loss / 100).toFixed(1)} pawns.`);
+        const tpDrop = last.turningPoint.loss >= 50000
+          ? 'allowed a forced checkmate'
+          : `dropped ~${(last.turningPoint.loss / 100).toFixed(1)} pawns`;
+        parts.push(`Last big turning point: ${last.turningPoint.san} ${tpDrop}.`);
       }
     }
     const habit = getTopHabit(p);

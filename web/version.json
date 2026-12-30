@@ -1,6 +1,6 @@
 {
-  "version": "16.0.0",
-  "build": "v16-stockfish19-replay",
-  "updatedAt": "2026-12-30T20:16:00Z",
-  "notes": "ChessCoach Pro v16.0: Real Stockfish 19 Lite NNUE WASM engine, interactive Replay My 3 Mistakes trainer with progressive clues, and quota-smart 3-moment 20s post-game voice review."
+  "version": "17.0.0",
+  "build": "v17-ultimate",
+  "updatedAt": "2026-12-30T21:35:00Z",
+  "notes": "ChessCoach Pro v17.0 Ultimate: Deeper Stockfish 19 analysis & SF19 consequence lines, pulsing gold hint ring, SM-2 Vault sync, clickable two-tone eval graph, full history replay/voice, live-voice quota sync, castling milestones, and mid-game auto-update snapshot."
 }
