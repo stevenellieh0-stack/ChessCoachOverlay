@@ -1,6 +1,6 @@
 {
-  "version": "14.0.0",
-  "build": "v14-italian-opening",
-  "updatedAt": "2026-12-30T19:48:00Z",
-  "notes": "ChessCoach Pro v14.0: Auto-resets the game and launches a guided Italian Game lesson (the #1 best opening for beginners) with plain-English steps and green teaching arrows."
+  "version": "15.0.0",
+  "build": "v15-level-first",
+  "updatedAt": "2026-12-30T20:10:00Z",
+  "notes": "ChessCoach Pro v15.0: Clean fresh reset back to the 3-Game AI Evaluation first (preserves API key) so the AI reads your real level before teaching openings and tailored lessons."
 }

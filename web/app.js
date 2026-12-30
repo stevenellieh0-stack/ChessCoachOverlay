@@ -2900,30 +2900,29 @@
   syncNavUi();
   renderBoard();
 
-  // Show cinematic 15-Minute Evaluation Welcome Screen on first run (under the intro splash)
-  const bootProfile = B.load();
-  const ev = bootProfile.evaluation || {};
-  let v14AutoOpening = false;
+  // One-time clean reset back to the 3-Game AI Evaluation (preserves Gemini API key!)
+  let v15FreshReset = false;
   try {
-    if (!localStorage.getItem('chesscoach_v14_italian_reset') && OPENINGS.length) {
-      localStorage.setItem('chesscoach_v14_italian_reset', '1');
+    if (!localStorage.getItem('chesscoach_v15_fresh_eval_reset')) {
+      localStorage.setItem('chesscoach_v15_fresh_eval_reset', '1');
       localStorage.removeItem(SNAPSHOT_KEY);
-      v14AutoOpening = true;
+      B.resetProfile();
+      v15FreshReset = true;
     }
   } catch (_) {}
 
-  if (v14AutoOpening) {
-    $('evalWelcomeScreen').classList.add('hidden');
-    tab = 'train';
-    trainMode = 'openings';
+  // Always show the 3-Game AI Evaluation Welcome Screen first on a fresh profile so the AI reads your real level!
+  const bootProfile = B.load();
+  const ev = bootProfile.evaluation || {};
+  if (v15FreshReset || (!restored && !ev.started && !ev.completed)) {
+    tab = 'play';
+    trainMode = null;
     syncNavUi();
-    startOpeningDrill(OPENINGS[0]);
-  } else if (!restored && !ev.started && !ev.completed) {
     $('evalWelcomeScreen').classList.remove('hidden');
   }
 
-  // Always launch the cinematic intro animation on fresh open (skip overwriting lesson card on v14 auto-opening)
-  initIntroSplash(restored || v14AutoOpening);
+  // Always launch the cinematic intro animation on fresh open
+  initIntroSplash(restored && !v15FreshReset);
 
   checkForUpdates(false);
   document.addEventListener('visibilitychange', () => {
