@@ -53,6 +53,9 @@
   let activeReqId = 0;
   let activeAbort = null;
   let unlocked = false;
+  let preloadedIntro = null;
+  let pendingAutoItem = null;
+  let introPreloading = false;
 
   function getApiKey() {
     try { return (localStorage.getItem(KEY_STORAGE) || '').trim(); } catch (_) { return ''; }
@@ -128,6 +131,9 @@
         src.connect(ctx.destination);
         src.start(0);
         unlocked = true;
+      }
+      if (pendingAutoItem) {
+        setTimeout(() => flushPendingAuto(), 10);
       }
       return true;
     } catch (_) {
@@ -422,7 +428,13 @@ Live Context:
     if (ctx) {
       try {
         if (ctx.state === 'suspended') {
-          await ctx.resume();
+          await ctx.resume().catch(() => {});
+        }
+        // If browser still holds AudioContext suspended (no gesture yet), queue it for the next tap!
+        if (ctx.state === 'suspended' && !unlocked) {
+          pendingAutoItem = { payload: audioPayload };
+          emitState(false, 'queued');
+          return false;
         }
         const buf = base64ToArrayBuffer(audioPayload.data);
         const audioBuf = await ctx.decodeAudioData(buf);
@@ -447,14 +459,20 @@ Live Context:
     }
 
     if (reqId !== activeReqId) return false;
-    const dataUrl = `data:${audioPayload.mime || 'audio/wav'};base64,${audioPayload.data}`;
-    if (!fallbackAudioEl) fallbackAudioEl = new Audio();
-    fallbackAudioEl.src = dataUrl;
-    emitState(true, 'speaking');
-    fallbackAudioEl.onended = () => emitState(false, 'idle');
-    fallbackAudioEl.onerror = () => emitState(false, 'idle');
-    await fallbackAudioEl.play();
-    return true;
+    try {
+      const dataUrl = `data:${audioPayload.mime || 'audio/wav'};base64,${audioPayload.data}`;
+      if (!fallbackAudioEl) fallbackAudioEl = new Audio();
+      fallbackAudioEl.src = dataUrl;
+      emitState(true, 'speaking');
+      fallbackAudioEl.onended = () => emitState(false, 'idle');
+      fallbackAudioEl.onerror = () => emitState(false, 'idle');
+      await fallbackAudioEl.play();
+      return true;
+    } catch (err) {
+      pendingAutoItem = { payload: audioPayload };
+      emitState(false, 'queued');
+      return false;
+    }
   }
 
   async function speakText(rawText) {
@@ -516,6 +534,59 @@ Live Context:
     }
   }
 
+  /**
+   * Attempts to unlock AudioContext during a real user tap and immediately
+   * flushes any queued auto-voice clip that waited for browser permission.
+   */
+  function flushPendingAuto() {
+    if (!pendingAutoItem) return false;
+    const item = pendingAutoItem;
+    pendingAutoItem = null;
+    activeReqId += 1;
+    const reqId = activeReqId;
+    playAudioPayload(item.payload, reqId).catch(() => {});
+    return true;
+  }
+
+  /**
+   * Pre-generates the opening welcome script + realistic WAV audio in the background
+   * during the intro animation so playback begins instantaneously on tap.
+   */
+  async function preloadIntro(ctx) {
+    if (!hasKey() || introPreloading || preloadedIntro) return preloadedIntro;
+    introPreloading = true;
+    try {
+      const script = await generateCoachScript(ctx);
+      const displayText = script.replace(/<[^>]+>/g, '').trim();
+      const payload = await synthesizeHumanVoice(script);
+      preloadedIntro = { script, displayText, payload, ts: Date.now() };
+      return preloadedIntro;
+    } catch (err) {
+      lastError = err?.message || null;
+      return null;
+    } finally {
+      introPreloading = false;
+    }
+  }
+
+  function hasPreloadedIntro() {
+    return !!preloadedIntro;
+  }
+
+  function consumePreloadedIntro() {
+    const item = preloadedIntro;
+    preloadedIntro = null;
+    return item;
+  }
+
+  async function playPreloaded(item) {
+    if (!item || !item.payload) return false;
+    stopAudio(true);
+    const reqId = activeReqId;
+    lastError = null;
+    return playAudioPayload(item.payload, reqId);
+  }
+
   async function coachSpeak(ctx) {
     return generateAndSpeak(ctx, null);
   }
@@ -557,6 +628,12 @@ Live Context:
     savePrefs,
     getPersona,
     unlockAudio,
+    flushPendingAuto,
+    hasPendingAuto: () => !!pendingAutoItem,
+    preloadIntro,
+    hasPreloadedIntro,
+    consumePreloadedIntro,
+    playPreloaded,
     onSpeakingChange,
     isSpeaking: () => speaking,
     getPhase: () => phase,

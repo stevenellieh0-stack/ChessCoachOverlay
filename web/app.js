@@ -1331,7 +1331,7 @@
 
   function resetGame(opts = {}) {
     stopShowLine();
-    window.VoiceCoach?.stopAudio?.();
+    if (!opts.keepVoice) window.VoiceCoach?.stopAudio?.();
     gameEpoch += 1;
     playerEvalSeq += 1;
     playerCommentUrgent = false;
@@ -2005,7 +2005,8 @@
     window.VoiceCoach?.unlockAudio?.();
     B.startEvaluation();
     $('evalWelcomeScreen').classList.add('hidden');
-    launchDirectorSession('');
+    const keepVoice = window.VoiceCoach?.isSpeaking?.() || window.VoiceCoach?.getPhase?.() === 'thinking';
+    launchDirectorSession('', keepVoice);
   }
 
   function wireEvents() {
@@ -2279,19 +2280,21 @@
     if (VC) {
       VC.onSpeakingChange((active, phase) => {
         const isThinking = phase === 'thinking';
+        const isQueued = phase === 'queued';
         const pill = $('btnHeaderVoiceState');
         $('coachAvatar').classList.toggle('speaking', active);
-        $('coachAvatar').classList.toggle('thinking', isThinking);
+        $('coachAvatar').classList.toggle('thinking', isThinking || isQueued);
         $('coachWave').classList.toggle('hidden', !active);
         $('headerVoiceWave').classList.toggle('hidden', !active);
         if (pill) {
           pill.classList.toggle('speaking', active);
           pill.classList.toggle('thinking', isThinking);
+          pill.classList.toggle('queued', isQueued);
           pill.classList.toggle('error', false);
-          $('headerVoiceLabel').textContent = active ? 'Speaking' : isThinking ? 'Thinking...' : (VC.hasKey() ? VC.getPersona().name : 'Voice off');
+          $('headerVoiceLabel').textContent = active ? 'Speaking' : isQueued ? 'Tap to hear' : isThinking ? 'Thinking...' : (VC.hasKey() ? VC.getPersona().name : 'Voice off');
         }
         $('btnCoachSpeakInline').classList.toggle('speaking', active);
-        $('btnCoachSpeakInline').textContent = active ? '■ Stop' : isThinking ? '...' : '🔊 Voice';
+        $('btnCoachSpeakInline').textContent = active ? '■ Stop' : isQueued ? '▶ Play' : isThinking ? '...' : '🔊 Voice';
         document.querySelectorAll('.voice-chip-btn').forEach((el) => el.classList.toggle('speaking', active));
       });
     }
@@ -2459,6 +2462,75 @@
     }
   }
 
+  // Intro splash controller: preloads real Gemini voice during animation, speaks immediately on tap
+  function initIntroSplash(restored) {
+    const splash = $('introSplash');
+    if (!splash) return;
+    if (restored) {
+      splash.classList.add('hidden');
+      return;
+    }
+
+    const VC = window.VoiceCoach;
+    const tagline = $('introTagline');
+    const pill = $('introTapPill');
+    const bootProfile = B.load();
+    const session = B.pickNextSession(bootProfile, '');
+    const personaName = getCoachName();
+
+    if (VC?.hasKey() && VC.getPrefs().autoSpeak) {
+      if (tagline) tagline.textContent = `${personaName} is preparing your session...`;
+      if (pill) pill.textContent = `Tap anywhere to start with ${personaName}`;
+      VC.preloadIntro({
+        mode: 'welcome',
+        evalGameNum: session.evalGameNum || 0,
+        evalTheme: session.voiceGoal || '',
+        opening: 'Starting Position',
+        turn: 'w',
+        playerSide: session.side || 'w',
+        elo: bootProfile.elo || 900,
+        weakestSkill: B.getWeakestArea(bootProfile).title
+      }).then((item) => {
+        if (item && !splash.classList.contains('leaving') && !splash.classList.contains('hidden')) {
+          if (tagline) tagline.textContent = `${personaName} is ready to speak`;
+          if (pill) pill.textContent = `▶ Tap anywhere — ${personaName} will talk`;
+        }
+      });
+    } else {
+      if (tagline) tagline.textContent = 'No menus. No clutter. Just real AI coaching.';
+      if (pill) pill.textContent = '▶ Tap anywhere to begin';
+    }
+
+    let dismissed = false;
+    const dismiss = () => {
+      if (dismissed) return;
+      dismissed = true;
+      VC?.unlockAudio?.();
+      splash.classList.add('leaving');
+      setTimeout(() => splash.classList.add('hidden'), 430);
+
+      // Immediately speak preloaded intro or fire live welcome call!
+      if (VC?.hasKey() && VC.getPrefs().autoSpeak) {
+        const pre = VC.consumePreloadedIntro();
+        if (pre) {
+          setCoachCard(personaName, session.evalGameNum ? `Eval Game ${session.evalGameNum}/3` : 'Welcome Back', pre.displayText, 'grade-best');
+          VC.playPreloaded(pre).catch(() => {});
+        } else {
+          runVoiceCoach('welcome', '', true, '', {
+            evalGameNum: session.evalGameNum || 0,
+            evalTheme: session.voiceGoal || ''
+          });
+        }
+      }
+    };
+
+    splash.addEventListener('pointerdown', dismiss, { once: true });
+    splash.addEventListener('click', dismiss, { once: true });
+    splash.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') dismiss();
+    });
+  }
+
   // Boot
   loadPersisted();
   applyTheme(settings.theme);
@@ -2473,12 +2545,15 @@
   syncNavUi();
   renderBoard();
 
-  // Show cinematic 15-Minute 3-Game Evaluation Welcome Screen on first run
+  // Show cinematic 15-Minute Evaluation Welcome Screen on first run (under the intro splash)
   const bootProfile = B.load();
   const ev = bootProfile.evaluation || {};
   if (!restored && !ev.started && !ev.completed) {
     $('evalWelcomeScreen').classList.remove('hidden');
   }
+
+  // Always launch the cinematic intro animation on fresh open
+  initIntroSplash(restored);
 
   checkForUpdates(false);
   document.addEventListener('visibilitychange', () => {
