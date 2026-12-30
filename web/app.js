@@ -807,6 +807,9 @@
       .replace(/\bO-O\b/g, 'castle kingside')
       .replace(/\b([KQRBN])([a-h]?[1-8]?)(x?)([a-h][1-8])([+#]?)\b/g, (_, p, from, cap, sq) => {
         return `${pieceNames[p]} ${cap ? 'takes' : 'to'} ${sq}`;
+      })
+      .replace(/\b([a-h])x([a-h][1-8])([+#]?)\b/g, (_, file, sq) => {
+        return `${file}-pawn takes ${sq}`;
       });
   }
 
@@ -1054,12 +1057,12 @@
       if ((hungMoved && hungMoved.severity >= 320) || evalDropRes.isMate || drop >= 240) {
         skipNextSlide = false;
         pendingBlunderMove = { move, moveTimeMs };
-        const san = E.toSan(state, move);
+        const pWord = { q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' };
         const msg = evalDropRes.isMate
-          ? `${san} walks straight into checkmate (${evalDropRes.tip.san})! Scan for checks & captures first.`
+          ? `Wait! That walks straight into checkmate (${humanizeChessText(evalDropRes.tip.san)}). Protect your king first.`
           : hungMoved
-            ? `${san} leaves your piece on ${hungMoved.name} hanging (${hungMoved.attackers} atk vs ${hungMoved.defenders} def)!`
-            : `${san} drops the evaluation sharply (allows ${evalDropRes.tip.san}). Look for a safer square.`;
+            ? `Hold on! Your ${pWord[hungMoved.piece] || 'piece'} on ${hungMoved.name} is left undefended — your opponent can take it for free.`
+            : `Careful! That gives your opponent a huge shot (${humanizeChessText(evalDropRes.tip.san)}). Look for a safer move.`;
         $('blunderGuardText').textContent = msg;
         $('blunderGuardModal').classList.remove('hidden');
         playSound('blunder');
@@ -1380,9 +1383,13 @@
     const tpHtml = summary.turningPoint
       ? `<strong>Turning point:</strong> Move ${Math.floor(summary.turningPoint.index / 2) + 1} (${summary.turningPoint.san}) dropped ~${(summary.turningPoint.loss / 100).toFixed(1)} pawns.<br/>`
       : `<strong>Clean game!</strong> No massive blunders detected.<br/>`;
-    $('gameOverText').innerHTML = `${tpHtml}<strong>Next game focus:</strong> ${summary.focusHabit}`;
+    const nextCfg = evalNextNum ? B.getEvalGameConfig(B.load()) : null;
+    const nextLine = nextCfg
+      ? `<br/><strong>Next:</strong> Game ${nextCfg.gameNum}/3 as ${nextCfg.side === 'b' ? 'Black' : 'White'} (${nextCfg.timerLabel}) — ${nextCfg.short}.`
+      : '';
+    $('gameOverText').innerHTML = `${tpHtml}<strong>Focus:</strong> ${summary.focusHabit}${nextLine}`;
     $('btnReportDrill').classList.toggle('hidden', !summary.turningPoint);
-    $('btnGameOverNew').textContent = evalNextNum ? `▶ Start Game ${evalNextNum}/3` : 'New Game';
+    $('btnGameOverNew').textContent = evalNextNum ? `Game ${evalNextNum}/3 →` : 'Next Match →';
     reportTurningPoint = summary.turningPoint || null;
     $('gameOverModal').classList.remove('hidden');
   }
