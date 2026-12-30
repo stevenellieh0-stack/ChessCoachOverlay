@@ -684,6 +684,51 @@
     return analysis.bestMove;
   }
 
+  function pickAdaptiveMove(state, profile) {
+    const elo = profile?.elo ?? 900;
+    const skills = profile?.skills || { tactics: 50, opening: 50, defense: 50, endgame: 50, accuracy: 50 };
+    const weakestKey = Object.entries(skills).sort((a, b) => a[1] - b[1])[0][0];
+
+    const botColor = state.turn;
+    const depth = elo >= 1350 ? 3 : 2;
+    const analysis = analyze(state, depth);
+    if (!analysis.candidates.length) return null;
+
+    // Score candidates for adaptive sparring (balance fairness + weakness training)
+    const botEvalSign = botColor === 'w' ? 1 : -1;
+    const curAdvantage = analysis.evalCp * botEvalSign;
+
+    // Rubber-band gently: if player is way ahead, play tighter; if player is crushed, soften slightly
+    const maxAllowedSlip = curAdvantage > 350 ? 220 : curAdvantage < -300 ? 45 : Math.max(40, Math.round((1600 - elo) * 0.2));
+
+    const pool = analysis.candidates.filter((c) => {
+      const slip = (analysis.evalCp - c.evalCp) * botEvalSign;
+      return slip <= maxAllowedSlip;
+    });
+    const choices = pool.length ? pool : [analysis.candidates[0]];
+
+    // Bias toward moves that specifically test the player's weakest pillar
+    const scored = choices.map((c, idx) => {
+      let bonus = (choices.length - idx) * 10;
+      const after = applyMoveRaw(state, c.move);
+      const givesCheck = isInCheck(after, after.turn);
+      const isCap = !!state.board[c.move.to];
+      if ((weakestKey === 'defense' || weakestKey === 'tactics') && (givesCheck || isCap)) {
+        bonus += 35;
+      } else if (weakestKey === 'opening' && CENTER.has(c.move.to)) {
+        bonus += 25;
+      } else if (weakestKey === 'endgame' && isCap) {
+        bonus += 25;
+      }
+      // Subtle human variety so games stay fresh
+      bonus += Math.random() * 14;
+      return { move: c.move, bonus };
+    });
+
+    scored.sort((a, b) => b.bonus - a.bonus);
+    return scored[0].move;
+  }
+
   global.ChessCoachEngine = {
     START_FEN,
     sqName,
@@ -703,6 +748,7 @@
     gradeMove,
     detectOpening,
     insufficientMaterial,
-    pickBotMove
+    pickBotMove,
+    pickAdaptiveMove
   };
 })(window);

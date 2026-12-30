@@ -212,18 +212,23 @@
     const topColor = flipped ? 'w' : 'b';
     const bottomColor = flipped ? 'b' : 'w';
 
-    const ratingMap = { beginner: 600, casual: 1000, club: 1400, strong: 1700 };
-    const botElo = ratingMap[settings.botLevel] || 1000;
+    const profile = window.CoachBrain ? window.CoachBrain.load() : { elo: 900, skills: { tactics: 50, opening: 50, defense: 50, endgame: 50, accuracy: 50 } };
+    const weakest = window.CoachBrain ? window.CoachBrain.getWeakestArea(profile) : { title: 'Auto' };
+    const botElo = profile.elo;
+    const statusEl = $('adaptiveStatusVal');
+    if (statusEl) {
+      statusEl.textContent = `~${botElo} • ${weakest.title.split(' ')[0]}`;
+    }
 
     if (tab === 'play' && settings.playerSide !== 'both') {
       const topIsBot = topColor !== settings.playerSide;
-      $('topAvatar').textContent = topIsBot ? '🤖' : '🧑';
-      $('topName').textContent = topIsBot ? 'Coach Bot' : 'You';
-      $('topRating').textContent = topIsBot ? `(${botElo})` : (topColor === 'w' ? 'White' : 'Black');
+      $('topAvatar').textContent = topIsBot ? '🧠' : '🧑';
+      $('topName').textContent = topIsBot ? 'Adaptive AI' : 'You';
+      $('topRating').textContent = topIsBot ? `(~${botElo})` : (topColor === 'w' ? 'White' : 'Black');
 
-      $('bottomAvatar').textContent = topIsBot ? '🧑' : '🤖';
-      $('bottomName').textContent = topIsBot ? 'You' : 'Coach Bot';
-      $('bottomRating').textContent = topIsBot ? (bottomColor === 'w' ? 'White' : 'Black') : `(${botElo})`;
+      $('bottomAvatar').textContent = topIsBot ? '🧑' : '🧠';
+      $('bottomName').textContent = topIsBot ? 'You' : 'Adaptive AI';
+      $('bottomRating').textContent = topIsBot ? (bottomColor === 'w' ? 'White' : 'Black') : `(~${botElo})`;
     } else {
       $('topAvatar').textContent = topColor === 'w' ? '♙' : '♟';
       $('topName').textContent = topColor === 'w' ? 'White' : 'Black';
@@ -571,7 +576,8 @@
     if (tab === 'play' && settings.playerSide === 'b') {
       botThinking = true;
       setTimeout(() => {
-        const m = E.pickBotMove(state, settings.botLevel);
+        const profile = window.CoachBrain ? window.CoachBrain.load() : null;
+        const m = E.pickAdaptiveMove(state, profile);
         botThinking = false;
         if (m) commitMove(m, true);
       }, 350);
@@ -718,12 +724,6 @@
     $('planHabitCount').textContent = habit ? `${habit.count}x seen` : `${p.movesAnalyzed} moves`;
     $('planTitle').textContent = weakest.title;
     $('planBody').textContent = habit ? `${habit.advice} ${weakest.plan}` : weakest.plan;
-
-    // Tune bot recommendation to player's level
-    const rec = B.recommendedBotLevel(p);
-    if (settings.botLevel !== rec && p.calibrated) {
-      $('botLevelSelect').value = rec;
-    }
 
     $('mistakesCountLabel').textContent = `${p.mistakes.length} saved`;
     const list = $('mistakesList');
@@ -934,9 +934,6 @@
     });
     $('btnNextPuzzle').addEventListener('click', () => loadPuzzle(puzzleIdx + 1));
 
-    $('botLevelSelect').value = settings.botLevel;
-    $('botLevelSelect').addEventListener('change', (e) => { settings.botLevel = e.target.value; savePersisted(); updatePlayerBars(displayedState()); });
-
     $('playerSideSelect').value = settings.playerSide;
     $('playerSideSelect').addEventListener('change', (e) => { settings.playerSide = e.target.value; savePersisted(); resetGame(); });
 
@@ -1013,10 +1010,6 @@
       if (unmastered) {
         loadMistakeReplay(unmastered);
       } else {
-        const rec = B.recommendedBotLevel(p);
-        settings.botLevel = rec;
-        savePersisted();
-        $('botLevelSelect').value = rec;
         switchTab('puzzles');
       }
     });
