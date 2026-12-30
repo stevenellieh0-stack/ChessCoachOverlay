@@ -1,8 +1,9 @@
-/* ChessCoach Pro v4.0 - Realistic Human AI Voice Coach
+/* ChessCoach Pro v5.0 - Realistic Human AI Voice Coach
  * Powered directly by Gemini Interactions API (v1beta):
- *   - Thinking & explanations: gemini-helium
- *   - Expressive realistic human voice: gemini-3.8-flash-lite-tts (or gemini-3.8-flash-tts)
- * Zero hardcoded keys. User's API key is stored ONLY in phone localStorage.
+ *   - Thinking & live coaching scripts: gemini-4-hydrogen (fallback: gemini-3.5-flash-lite)
+ *   - Expressive realistic human voice: gemini-3.8-flash-lite-tts (fallback: gemini-3.8-flash-tts)
+ * Android Chrome-safe audio via unlocked AudioContext + AudioBufferSourceNode.
+ * Zero hardcoded keys. User's API key stays ONLY in phone localStorage.
  * Zero robotic browser speechSynthesis fallback.
  */
 (function (root) {
@@ -12,20 +13,25 @@
   const PREFS_STORAGE = 'chesscoach_voice_prefs_v1';
   const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 
+  const TEXT_MODELS = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
+  const REQUEST_TIMEOUT_MS = 15000;
+
   const PERSONAS = {
     mentor: {
       id: 'mentor',
-      name: 'Calm GM Mentor',
+      name: 'Coach Leo',
+      label: 'Calm GM Mentor',
       voice: 'Puck',
-      style: 'warm, calm, encouraging, natural human chess grandmaster sitting beside a friend, unhurried conversational pace',
-      promptTone: 'warm, calm, supportive grandmaster sitting beside a friend'
+      style: 'warm, calm, encouraging, natural human chess grandmaster sitting beside a student, unhurried conversational pace with genuine emotion',
+      promptTone: 'Coach Leo, a warm, calm, insightful grandmaster mentor focused on mentality, patience, and real strategic understanding'
     },
     sharp: {
       id: 'sharp',
-      name: 'Sharp Tactician',
+      name: 'Coach Maya',
+      label: 'Sharp Tactician',
       voice: 'Kore',
-      style: 'crisp, energetic, confident chess coach who spots tactics fast, natural human conversational inflection',
-      promptTone: 'energetic, direct, sharp tactical coach who keeps it exciting and concise'
+      style: 'crisp, energetic, confident human chess coach who spots tactics and plans fast, friendly conversational pacing',
+      promptTone: 'Coach Maya, a crisp, encouraging, sharp tactical coach focused on discipline, calculation, and spotting ideas fast'
     }
   };
 
@@ -36,10 +42,17 @@
     customVoiceId: ''
   };
 
-  let currentAudio = null;
+  let audioCtx = null;
+  let activeSource = null;
+  let fallbackAudioEl = null;
   let audioCache = new Map();
   let stateListeners = [];
   let speaking = false;
+  let phase = 'idle'; // 'idle' | 'thinking' | 'speaking'
+  let lastError = null;
+  let activeReqId = 0;
+  let activeAbort = null;
+  let unlocked = false;
 
   function getApiKey() {
     try { return (localStorage.getItem(KEY_STORAGE) || '').trim(); } catch (_) { return ''; }
@@ -70,24 +83,105 @@
     try { localStorage.setItem(PREFS_STORAGE, JSON.stringify({ ...DEFAULT_PREFS, ...prefs })); } catch (_) {}
   }
 
+  function getPersona() {
+    const prefs = getPrefs();
+    return PERSONAS[prefs.persona] || PERSONAS.mentor;
+  }
+
   function onSpeakingChange(fn) {
     stateListeners.push(fn);
   }
 
-  function setSpeaking(flag) {
-    speaking = flag;
-    stateListeners.forEach((fn) => { try { fn(flag); } catch (_) {} });
+  function emitState(nextSpeaking, nextPhase) {
+    speaking = nextSpeaking;
+    phase = nextPhase || (nextSpeaking ? 'speaking' : 'idle');
+    stateListeners.forEach((fn) => {
+      try { fn(speaking, phase); } catch (_) {}
+    });
   }
 
-  function stopAudio() {
-    if (currentAudio) {
-      try {
-        currentAudio.pause();
-        currentAudio.currentTime = 0;
-      } catch (_) {}
-      currentAudio = null;
+  function getAudioCtx() {
+    if (typeof window === 'undefined') return null;
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    if (!audioCtx) {
+      try { audioCtx = new Ctx(); } catch (_) { return null; }
     }
-    setSpeaking(false);
+    return audioCtx;
+  }
+
+  /**
+   * Unlocks audio playback on Android Chrome / iOS Safari during a real user tap
+   * so async voice responses play automatically after network fetches.
+   */
+  function unlockAudio() {
+    const ctx = getAudioCtx();
+    if (!ctx) return false;
+    try {
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+      if (!unlocked) {
+        const silent = ctx.createBuffer(1, 1, 22050);
+        const src = ctx.createBufferSource();
+        src.buffer = silent;
+        src.connect(ctx.destination);
+        src.start(0);
+        unlocked = true;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function stopAudio(cancelInFlight = true) {
+    if (cancelInFlight) {
+      activeReqId++;
+      if (activeAbort) {
+        try { activeAbort.abort(); } catch (_) {}
+        activeAbort = null;
+      }
+    }
+    if (activeSource) {
+      try {
+        activeSource.onended = null;
+        activeSource.stop(0);
+        activeSource.disconnect();
+      } catch (_) {}
+      activeSource = null;
+    }
+    if (fallbackAudioEl) {
+      try {
+        fallbackAudioEl.pause();
+        fallbackAudioEl.currentTime = 0;
+      } catch (_) {}
+    }
+    emitState(false, 'idle');
+  }
+
+  function base64ToArrayBuffer(b64) {
+    const binary = atob(b64);
+    const len = binary.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes.buffer;
+  }
+
+  function friendlyHttpError(status, detail) {
+    const msg = String(detail || `HTTP ${status}`);
+    if (status === 401 || status === 403 || /API_KEY|API key|permission|unauth/i.test(msg)) {
+      return `Invalid Gemini API key (${status}). Open Settings → Configure Voice to check your key.`;
+    }
+    if (status === 429 || /quota|rate limit|RESOURCE_EXHAUSTED/i.test(msg)) {
+      return `Gemini quota hit (${status}). Wait a few seconds and try again.`;
+    }
+    if (status === 404) {
+      return `Voice model unavailable (${status}): ${msg}`;
+    }
+    return msg;
   }
 
   function extractTextFromInteraction(json) {
@@ -118,186 +212,361 @@
     return null;
   }
 
-  async function callInteractions(body) {
+  async function callInteractions(body, signal) {
     const apiKey = getApiKey();
     if (!apiKey) throw new Error('NO_API_KEY');
-    const res = await fetch(ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'x-goog-api-key': apiKey,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(body)
-    });
-    if (!res.ok) {
-      let detail = `HTTP ${res.status}`;
-      try {
-        const errJson = await res.json();
-        detail = errJson?.error?.message || detail;
-      } catch (_) {}
-      throw new Error(detail);
+
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
+    const onOuterAbort = () => ctrl.abort();
+    if (signal) {
+      if (signal.aborted) {
+        clearTimeout(timer);
+        const ab = new Error('ABORTED');
+        ab.name = 'AbortError';
+        throw ab;
+      }
+      signal.addEventListener('abort', onOuterAbort, { once: true });
     }
-    return res.json();
+
+    try {
+      const res = await fetch(ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'x-goog-api-key': apiKey,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(body),
+        signal: ctrl.signal
+      });
+      if (!res.ok) {
+        let detail = `HTTP ${res.status}`;
+        try {
+          const errJson = await res.json();
+          detail = errJson?.error?.message || detail;
+        } catch (_) {}
+        const err = new Error(friendlyHttpError(res.status, detail));
+        err.status = res.status;
+        err.rawDetail = detail;
+        throw err;
+      }
+      return await res.json();
+    } catch (err) {
+      if (err && err.name === 'AbortError' && !signal?.aborted) {
+        throw new Error('Voice request timed out. Check your connection.');
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onOuterAbort);
+    }
+  }
+
+  function sanitizeForSpeech(raw) {
+    return String(raw || '')
+      .replace(/[*_`#]/g, '')
+      .replace(/[★✓?!📖⚠🚨🔥✅💡⚡➜•—–]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
   }
 
   /**
-   * Generates a natural, human, spoken GM coaching script tailored to the live board
-   * and the player's actual CoachBrain weaknesses & habits.
+   * Generates a natural, human, spoken GM coaching script tailored to the live board,
+   * player speed/mentality, and CoachBrain profile using Gemini 4 Hydrogen (+ Flash-Lite fallback).
    */
-  async function generateCoachScript(ctx) {
-    const prefs = getPrefs();
-    const persona = PERSONAS[prefs.persona] || PERSONAS.mentor;
+  async function generateCoachScript(ctx, signal) {
+    const persona = getPersona();
 
     const modeInstructions = {
-      think: 'Act like a strict but supportive Socratic GM coach. Do NOT just tell the student the exact move to play. Ask ONE sharp guiding question about the opponent threat, a weak square, or piece activity so THEY spot the move themselves.',
-      opening: 'Explain the core plan and best opening ideas from this exact position (center, development, king safety, and common trap). Keep the student thinking about WHY.',
-      explain: 'Explain the last move or threat naturally: what changed on the board, what the opponent is aiming for, and the habit to keep in mind next turn.',
-      chat: `Answer the student's exact question naturally and concisely as a GM coach coordinating their training: "${ctx.userQuestion || ''}". Never play the move for them — guide their thinking clearly!`,
-      gameOver: 'Give a motivating, sharp 3-sentence post-game coach wrap-up highlighting the biggest lesson for next game.'
+      welcome: ctx.evalGameNum
+        ? `Welcome the student to Evaluation Game ${ctx.evalGameNum} of 3 in their 15-minute chess assessment. Focus theme for this game: ${ctx.evalTheme || 'opening instincts and calm focus'}. Set a calm, motivating, focused mindset in 2 crisp sentences and tell them to play their first move whenever ready.`
+        : 'Welcome the student warmly to a fresh adaptive chess game. Set one calm strategic focus (center, king safety, or taking 2 seconds to scan) in 2 short sentences.',
+      moveComment: ctx.moveQuality === 'blunder' || ctx.moveQuality === 'mistake'
+        ? `The student just played ${ctx.lastMoveSan} and made a ${ctx.moveQuality}. Explain the exact mistake naturally, mention if they rushed (${ctx.moveTimeSec || '?'}s), and coach their mentality to pause and scan checks/captures/threats. Never reveal an exact engine move sequence; focus on the lesson.`
+        : ctx.moveQuality === 'brilliant' || ctx.moveQuality === 'great'
+          ? `Praise the student enthusiastically for ${ctx.lastMoveSan} (${ctx.moveQuality}) in 1–2 short sentences! Mention why it works strategically or tactically so they repeat that thinking.`
+          : ctx.isOpening
+            ? `Give brief 1–2 sentence live opening feedback on ${ctx.lastMoveSan} in the ${ctx.opening || 'opening'}. Connect it to center control, development, or king safety.`
+            : ctx.rushed
+              ? `The student played ${ctx.lastMoveSan} very fast (${ctx.moveTimeSec}s). Give a brief 1–2 sentence calm mentality reminder to slow down and check threats before moving.`
+              : `Give a brief 1–2 sentence reaction to ${ctx.lastMoveSan} reinforcing good strategy, patience, or piece activity.`,
+      opponentMove: `Your opponent just played ${ctx.lastMoveSan}. Explain in 1–2 crisp sentences what idea or zone they are targeting conceptually. Do NOT spoil exact threats with arrows or name the exact best reply move — train the student to spot it!`,
+      think: 'Act as a Socratic GM coach. Do NOT give away the best move. Ask ONE sharp guiding question about an active threat, weak square, king safety, or uncoordinated piece so the student finds the move themselves.',
+      opening: 'Explain the strategic plan of this exact opening position (center, piece development, king safety, and what trap to watch for). Keep it natural and memorable.',
+      explain: 'Explain what just changed on the board, what the opponent aims for, and the one habit to focus on next turn.',
+      chat: `Answer the student's question naturally and concisely as their live coach: "${ctx.userQuestion || ''}". Teach them how to think rather than handing them an autoplay move.`,
+      gameOver: `Give a motivating, honest 2–3 sentence post-game wrap-up (${ctx.result || 'game complete'}, ${ctx.reason || ''}, accuracy ${ctx.accuracy || '?'}%). Highlight mentality and the single biggest focus for next game.`,
+      evalReport: `Deliver the student's full 3-Game 15-Minute Evaluation Verdict out loud in 3–4 inspiring, honest sentences. Mentality archetype: ${ctx.mentality || 'Developing Player'}. Estimated rating: ${ctx.elo || 900}. Average accuracy: ${ctx.accuracy || 65}%. Top strength: ${ctx.strength || 'fighting spirit'}. Biggest leak: ${ctx.leak || 'hanging pieces under pressure'}. Training plan: ${ctx.planText || 'slow down 2 seconds, run daily tactics, and review mistakes'}.`
     };
     const goal = modeInstructions[ctx.mode] || modeInstructions.think;
 
-    const systemInstruction = `You are a ${persona.promptTone} coordinating a live chess training session out loud.
+    const systemInstruction = `You are ${persona.promptTone}, coaching a live mobile chess game out loud.
 Rules:
-- Talk like a REAL human coach speaking naturally (contractions, warm pacing, short sentences).
-- Keep it to 2–3 punchy sentences (~30–55 words max) so it's fast and crisp to listen to.
-- Never give away autoplay answers — train the student's mind first by pointing to the right concept or question.
-- Never say symbols like "plus zero point four", "centipawns", "FEN", or markdown formatting (no asterisks, no bullets, no emojis).
-- Say chess moves smoothly in spoken English when needed (for example "knight to c3", not "Nc3" spam).
-- You may occasionally use <short pause> once if it makes the delivery sound more natural.`;
+- Speak like a REAL human coach beside the player (natural contractions, warm rhythm, short punchy sentences).
+- Keep it concise: 1–2 sentences (~20–38 words) for live moves, 2–3 sentences (~35–55 words) for welcome/chat/gameOver, 3–4 sentences (~55–80 words) for evalReport.
+- NEVER reveal raw symbols, FEN strings, centipawns, markdown, bullets, asterisks, or emojis.
+- Say chess moves smoothly as spoken English (like "knight to f3", not "Nf3" spam).
+- Never draw attention to arrows or cheat buttons — teach the student's mind, patience, and strategic vision.
+- You may use <short pause> once if it makes the spoken rhythm feel genuinely human.`;
 
     const prompt = `Task: ${goal}
 
-Position Context:
-- Opening / Phase: ${ctx.opening || 'Starting Position'}
-- Turn: ${ctx.turn === 'b' ? 'Black' : 'White'} to move
-- Player side: ${ctx.playerSide === 'b' ? 'Black' : ctx.playerSide === 'w' ? 'White' : 'Both'}
-- FEN: ${ctx.fen}
-- Last moves: ${ctx.recentMoves || 'none yet'}
-- Eval: ${ctx.evalText || 'equal'}
-- Engine best idea: ${ctx.bestSan || 'unknown'} (${ctx.bestConcept || ''})
-- Top continuation: ${ctx.pvLine || 'n/a'}
-- Opponent threat: ${ctx.threatText || 'none urgent'}
-- Player hanging pieces: ${ctx.hangingText || 'none'}
-- Student profile: ~${ctx.elo || 900} rating, weakest area: ${ctx.weakestSkill || 'tactics'}, top habit: ${ctx.topHabit || 'none yet'}, last move alert: ${ctx.alertText || 'none'}`;
+Live Context:
+- Phase / Opening: ${ctx.opening || 'Starting Position'}
+- Turn: ${ctx.turn === 'b' ? 'Black' : 'White'} to move | Student plays: ${ctx.playerSide === 'b' ? 'Black' : ctx.playerSide === 'w' ? 'White' : 'Both'}
+- Last move: ${ctx.lastMoveSan || 'none yet'} (${ctx.moveQuality || 'n/a'}, think time: ${ctx.moveTimeSec || 'n/a'}s)
+- Recent moves: ${ctx.recentMoves || 'none yet'}
+- FEN: ${ctx.fen || 'start'}
+- Strategic eval: ${ctx.evalText || 'equal'}
+- Engine idea (DO NOT blurt out directly unless explaining a mistake/report): ${ctx.bestSan || 'n/a'} (${ctx.bestConcept || ''})
+- Hidden threat awareness (hint conceptually, never spoil exact coordinates if opponentMove/think): ${ctx.threatText || 'none urgent'}
+- Hanging pieces: ${ctx.hangingText || 'none'}
+- Profile: ~${ctx.elo || 900}, weakest area: ${ctx.weakestSkill || 'tactics'}, habit: ${ctx.topHabit || 'none yet'}, alert: ${ctx.alertText || 'none'}`;
 
-    const json = await callInteractions({
-      model: 'gemini-helium',
-      system_instruction: systemInstruction,
-      input: prompt,
-      store: false
-    });
-    const text = extractTextFromInteraction(json);
-    if (!text) throw new Error('Empty coaching response.');
-    return text.replace(/[*_`#]/g, '').trim();
+    let lastErr = null;
+    for (let i = 0; i < TEXT_MODELS.length; i++) {
+      const model = TEXT_MODELS[i];
+      const genConfig = model === 'gemini-4-hydrogen'
+        ? { thinking_level: 'low' }
+        : { thinking_level: 'minimal' };
+      try {
+        const json = await callInteractions({
+          model,
+          system_instruction: systemInstruction,
+          input: prompt,
+          generation_config: genConfig,
+          store: false
+        }, signal);
+        const text = extractTextFromInteraction(json);
+        if (!text) throw new Error('Empty coaching response.');
+        return text.replace(/[*_`#]/g, '').trim();
+      } catch (err) {
+        lastErr = err;
+        if (err?.name === 'AbortError') throw err;
+        if (i < TEXT_MODELS.length - 1 && (err.status === 400 || err.status === 404 || err.status === 429 || err.status >= 500)) {
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw lastErr || new Error('Could not generate coaching script.');
   }
 
   /**
-   * Synthesizes realistic, expressive human speech via Gemini 3.8 TTS (returns playable WAV).
+   * Synthesizes realistic, expressive human speech via Gemini 3.8 TTS (returns base64 WAV + mime).
+   * Automatically retries the sibling Gemini 3.8 TTS model on 400/404/429.
    */
-  async function synthesizeHumanVoice(text) {
+  async function synthesizeHumanVoice(text, signal) {
     const prefs = getPrefs();
-    const persona = PERSONAS[prefs.persona] || PERSONAS.mentor;
+    const persona = getPersona();
     const voice = (prefs.customVoiceId || '').trim() || persona.voice;
-    const model = prefs.studioQuality ? 'gemini-3.8-flash-tts' : 'gemini-3.8-flash-lite-tts';
+    const primary = prefs.studioQuality ? 'gemini-3.8-flash-tts' : 'gemini-3.8-flash-lite-tts';
+    const secondary = primary === 'gemini-3.8-flash-tts' ? 'gemini-3.8-flash-lite-tts' : 'gemini-3.8-flash-tts';
+    const models = [primary, secondary];
 
-    const cacheKey = `${model}|${voice}|${persona.style}|${text}`;
+    const cacheKey = `${voice}|${persona.style}|${text}`;
     if (audioCache.has(cacheKey)) {
       return audioCache.get(cacheKey);
     }
 
-    const json = await callInteractions({
-      model,
-      input: [{
-        type: 'user_input',
-        content: [{
-          type: 'text',
-          text,
-          annotations: [{
-            type: 'speech_metadata',
-            style: persona.style
-          }]
-        }]
-      }],
-      response_format: { type: 'audio' },
-      generation_config: {
-        speech_config: [{ voice }]
-      },
-      store: false
-    });
+    let lastErr = null;
+    for (let i = 0; i < models.length; i++) {
+      const model = models[i];
+      try {
+        const json = await callInteractions({
+          model,
+          input: [{
+            type: 'user_input',
+            content: [{
+              type: 'text',
+              text,
+              annotations: [{
+                type: 'speech_metadata',
+                style: persona.style
+              }]
+            }]
+          }],
+          response_format: { type: 'audio' },
+          generation_config: {
+            speech_config: [{ voice }]
+          },
+          store: false
+        }, signal);
 
-    const audio = extractAudioFromInteraction(json);
-    if (!audio) throw new Error('No audio returned by voice model.');
-    const dataUrl = `data:${audio.mime};base64,${audio.data}`;
-
-    if (audioCache.size > 24) {
-      const firstKey = audioCache.keys().next().value;
-      audioCache.delete(firstKey);
+        const audio = extractAudioFromInteraction(json);
+        if (!audio) throw new Error('No audio returned by voice model.');
+        if (audioCache.size > 28) {
+          const firstKey = audioCache.keys().next().value;
+          audioCache.delete(firstKey);
+        }
+        audioCache.set(cacheKey, audio);
+        return audio;
+      } catch (err) {
+        lastErr = err;
+        if (err?.name === 'AbortError') throw err;
+        if (i < models.length - 1 && (err.status === 400 || err.status === 404 || err.status === 429 || err.status >= 500)) {
+          continue;
+        }
+        throw err;
+      }
     }
-    audioCache.set(cacheKey, dataUrl);
-    return dataUrl;
+    throw lastErr || new Error('Could not synthesize human voice.');
   }
 
-  async function playDataUrl(dataUrl) {
-    stopAudio();
-    const audio = new Audio(dataUrl);
-    currentAudio = audio;
-    setSpeaking(true);
-    audio.onended = () => {
-      if (currentAudio === audio) {
-        currentAudio = null;
-        setSpeaking(false);
+  async function playAudioPayload(audioPayload, reqId) {
+    if (reqId !== activeReqId) return false;
+    stopAudio(false);
+
+    // Preferred path for Android Chrome: Web Audio API decoded AudioBuffer
+    const ctx = getAudioCtx();
+    if (ctx) {
+      try {
+        if (ctx.state === 'suspended') {
+          await ctx.resume();
+        }
+        const buf = base64ToArrayBuffer(audioPayload.data);
+        const audioBuf = await ctx.decodeAudioData(buf);
+        if (reqId !== activeReqId) return false;
+
+        const source = ctx.createBufferSource();
+        source.buffer = audioBuf;
+        source.connect(ctx.destination);
+        activeSource = source;
+        emitState(true, 'speaking');
+        source.onended = () => {
+          if (activeSource === source) {
+            activeSource = null;
+            emitState(false, 'idle');
+          }
+        };
+        source.start(0);
+        return true;
+      } catch (_) {
+        // Fall through to single reused HTMLAudioElement fallback
       }
-    };
-    audio.onerror = () => {
-      if (currentAudio === audio) {
-        currentAudio = null;
-        setSpeaking(false);
-      }
-    };
-    await audio.play();
+    }
+
+    if (reqId !== activeReqId) return false;
+    const dataUrl = `data:${audioPayload.mime || 'audio/wav'};base64,${audioPayload.data}`;
+    if (!fallbackAudioEl) fallbackAudioEl = new Audio();
+    fallbackAudioEl.src = dataUrl;
+    emitState(true, 'speaking');
+    fallbackAudioEl.onended = () => emitState(false, 'idle');
+    fallbackAudioEl.onerror = () => emitState(false, 'idle');
+    await fallbackAudioEl.play();
+    return true;
   }
 
   async function speakText(rawText) {
-    const clean = (rawText || '').replace(/[★✓?!📖⚠🚨🔥✅💡⚡➜•—–]+/g, ' ').replace(/\s+/g, ' ').trim();
-    if (!clean) return;
-    const dataUrl = await synthesizeHumanVoice(clean);
-    await playDataUrl(dataUrl);
-    return clean;
+    const clean = sanitizeForSpeech(rawText);
+    if (!clean) return '';
+    stopAudio(true);
+    const reqId = activeReqId;
+    const abort = new AbortController();
+    activeAbort = abort;
+    lastError = null;
+    emitState(false, 'thinking');
+
+    try {
+      const payload = await synthesizeHumanVoice(clean, abort.signal);
+      if (reqId !== activeReqId) return '';
+      await playAudioPayload(payload, reqId);
+      return clean;
+    } catch (err) {
+      if (err?.name === 'AbortError' || reqId !== activeReqId) return '';
+      lastError = err.message || 'Voice playback failed.';
+      emitState(false, 'idle');
+      throw err;
+    } finally {
+      if (activeAbort === abort) activeAbort = null;
+    }
+  }
+
+  /**
+   * Generates text script first, calls onScriptReady(cleanText) immediately so UI stays snappy,
+   * then synthesizes and plays realistic human audio right behind it.
+   */
+  async function generateAndSpeak(ctx, onScriptReady) {
+    stopAudio(true);
+    const reqId = activeReqId;
+    const abort = new AbortController();
+    activeAbort = abort;
+    lastError = null;
+    emitState(false, 'thinking');
+
+    try {
+      const script = await generateCoachScript(ctx, abort.signal);
+      if (reqId !== activeReqId) return '';
+      const cleanDisplay = script.replace(/<[^>]+>/g, '').trim();
+      if (typeof onScriptReady === 'function') {
+        try { onScriptReady(cleanDisplay); } catch (_) {}
+      }
+
+      const payload = await synthesizeHumanVoice(script, abort.signal);
+      if (reqId !== activeReqId) return cleanDisplay;
+      await playAudioPayload(payload, reqId);
+      return cleanDisplay;
+    } catch (err) {
+      if (err?.name === 'AbortError' || reqId !== activeReqId) return '';
+      lastError = err.message || 'Voice coach failed.';
+      emitState(false, 'idle');
+      throw err;
+    } finally {
+      if (activeAbort === abort) activeAbort = null;
+    }
   }
 
   async function coachSpeak(ctx) {
-    const script = await generateCoachScript(ctx);
-    const dataUrl = await synthesizeHumanVoice(script);
-    await playDataUrl(dataUrl);
-    return script.replace(/<[^>]+>/g, '').trim();
+    return generateAndSpeak(ctx, null);
   }
 
   async function testVoiceSample() {
-    const prefs = getPrefs();
-    const persona = PERSONAS[prefs.persona] || PERSONAS.mentor;
+    unlockAudio();
+    const persona = getPersona();
     const sample = persona.id === 'sharp'
-      ? "Hey! I'm your chess coach. <short pause> Whenever you play, I'll spot tactics fast, call out traps, and show you how to think like a killer on the board."
-      : "Hey, glad you're here. <short pause> Take a breath, look at what your opponent just threatened, and let's find the strongest plan together.";
-    const dataUrl = await synthesizeHumanVoice(sample);
-    await playDataUrl(dataUrl);
-    return sample.replace(/<[^>]+>/g, '');
+      ? "Hey, I'm Coach Maya. <short pause> I'll keep your tactics sharp, call out rushed moves, and help you think like a real strategist."
+      : "Hey, I'm Coach Leo. <short pause> Take a breath, play calm, and let's train your chess mind across three focused games together.";
+    stopAudio(true);
+    const reqId = activeReqId;
+    const abort = new AbortController();
+    activeAbort = abort;
+    lastError = null;
+    emitState(false, 'thinking');
+    try {
+      const payload = await synthesizeHumanVoice(sample, abort.signal);
+      if (reqId !== activeReqId) return '';
+      await playAudioPayload(payload, reqId);
+      return sample.replace(/<[^>]+>/g, '');
+    } catch (err) {
+      if (err?.name === 'AbortError' || reqId !== activeReqId) return '';
+      lastError = err.message || 'Voice test failed.';
+      emitState(false, 'idle');
+      throw err;
+    } finally {
+      if (activeAbort === abort) activeAbort = null;
+    }
   }
 
   root.VoiceCoach = {
     PERSONAS,
+    TEXT_MODELS,
     getApiKey,
     setApiKey,
     hasKey,
     getPrefs,
     savePrefs,
+    getPersona,
+    unlockAudio,
     onSpeakingChange,
     isSpeaking: () => speaking,
+    getPhase: () => phase,
+    getLastError: () => lastError,
     stopAudio,
     generateCoachScript,
     synthesizeHumanVoice,
     speakText,
+    generateAndSpeak,
     coachSpeak,
     testVoiceSample
   };
-})(window);
+})(typeof window !== 'undefined' ? window : self);

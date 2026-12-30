@@ -38,10 +38,10 @@
     { id: 'obsidian', name: 'Obsidian', light: '#9ca3af', dark: '#374151' }
   ];
 
-  // Settings
+  // Settings (v5.0: NO red opponent threat spoiler arrows by default)
   let settings = {
     blunderGuard: true,
-    threatArrow: true,
+    threatArrow: false,
     studyMode: true,
     grading: true,
     vision: false,
@@ -75,6 +75,20 @@
   let pendingBlunderMove = null;
   let botThinking = false;
   let gameEnded = false;
+  let gameEpoch = 0; // monotonic counter to ignore stale async workers across games/tabs
+  let playerEvalSeq = 0;
+  let playerCommentUrgent = false;
+  let lastAutoVoiceErrorTs = 0;
+  let gamePlayerTimes = [];
+  let gameFastMoves = 0;
+  let gameBlunders = 0;
+  let skipNextSlide = false;
+
+  const EVAL_THEMES = [
+    { label: 'Opening & Focus • 5:00', short: 'Opening & Focus', voice: 'opening instincts, center control, and calm pacing' },
+    { label: 'Tactics & Defense • 5:00', short: 'Tactics & Defense', voice: 'tactical alertness, defense, and zero free pieces' },
+    { label: 'Strategy & Endgame • 5:00', short: 'Strategy & Endgame', voice: 'strategic planning, conversion, and strong mentality' }
+  ];
 
   // Train states
   let puzzleIdx = 0;
@@ -113,6 +127,7 @@
   let autoReloadScheduled = false;
   const BUILD_STORAGE_KEY = 'chesscoach_active_build';
   const SNAPSHOT_KEY = 'chesscoach_reload_snapshot';
+  const V5_MIGRATE_KEY = 'chesscoach_v5_migrated';
 
   const $ = (id) => document.getElementById(id);
 
@@ -233,11 +248,19 @@
   function loadPersisted() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return;
-      const saved = JSON.parse(raw);
-      if (saved.settings) settings = { ...settings, ...saved.settings };
-      if (typeof saved.puzzleStreak === 'number') puzzleStreak = saved.puzzleStreak;
-      if (Array.isArray(saved.solvedPuzzleIds)) solvedPuzzleIds = saved.solvedPuzzleIds;
+      if (raw) {
+        const saved = JSON.parse(raw);
+        if (saved.settings) settings = { ...settings, ...saved.settings };
+        if (typeof saved.puzzleStreak === 'number') puzzleStreak = saved.puzzleStreak;
+        if (Array.isArray(saved.solvedPuzzleIds)) solvedPuzzleIds = saved.solvedPuzzleIds;
+      }
+      // One-time v5 migration: remove red spoiler arrows & X-Ray clutter without touching API key or CoachBrain!
+      if (!localStorage.getItem(V5_MIGRATE_KEY)) {
+        settings.threatArrow = false;
+        settings.vision = false;
+        localStorage.setItem(V5_MIGRATE_KEY, '1');
+        savePersisted();
+      }
     } catch (_) {}
   }
 
@@ -686,14 +709,73 @@
     $('cntBlunder').textContent = blnd;
   }
 
+  function getCoachName() {
+    const p = window.VoiceCoach?.getPersona?.();
+    return p?.name || 'Coach Leo';
+  }
+
+  function updateEvalProgressUi() {
+    const bar = $('evalProgressBar');
+    if (!bar) return;
+    const p = B.load();
+    const ev = p.evaluation;
+    const show = tab === 'play' && ev && ev.active;
+    bar.classList.toggle('hidden', !show);
+    if (!show) return;
+    const gameNum = Math.min(ev.targetGames || 3, (ev.games?.length || 0) + 1);
+    const theme = EVAL_THEMES[gameNum - 1] || EVAL_THEMES[0];
+    $('evalGameTag').textContent = `EVAL ${gameNum}/3`;
+    $('evalThemeText').textContent = theme.label;
+    const dots = $('evalDots');
+    if (dots) {
+      dots.innerHTML = [0, 1, 2].map((i) => {
+        if (i < (ev.games?.length || 0)) return '<span class="eval-dot done"></span>';
+        if (i === (ev.games?.length || 0)) return '<span class="eval-dot active"></span>';
+        return '<span class="eval-dot"></span>';
+      }).join('');
+    }
+  }
+
+  function animateSlideMove(fromIdx, toIdx, piece) {
+    const layer = $('slideLayer');
+    if (!layer || !piece || fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+    const fR = flipped ? 7 - Math.floor(fromIdx / 8) : Math.floor(fromIdx / 8);
+    const fC = flipped ? 7 - (fromIdx % 8) : (fromIdx % 8);
+    const tR = flipped ? 7 - Math.floor(toIdx / 8) : Math.floor(toIdx / 8);
+    const tC = flipped ? 7 - (toIdx % 8) : (toIdx % 8);
+
+    const destSqEl = $('boardGrid')?.querySelector(`[data-idx="${toIdx}"]`);
+    if (destSqEl) destSqEl.classList.add('slide-dest-hide');
+
+    const el = document.createElement('div');
+    el.className = 'piece-sliding';
+    el.style.left = `${tC * 12.5}%`;
+    el.style.top = `${tR * 12.5}%`;
+    el.style.transform = `translate(${(fC - tC) * 100}%, ${(fR - tR) * 100}%)`;
+    el.innerHTML = pieceSvg(piece.color, piece.type);
+    layer.appendChild(el);
+
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        el.style.transform = 'translate(0%, 0%)';
+      });
+    });
+
+    setTimeout(() => {
+      el.remove();
+      const sqNow = $('boardGrid')?.querySelector(`[data-idx="${toIdx}"]`);
+      if (sqNow) sqNow.classList.remove('slide-dest-hide');
+    }, 205);
+  }
+
   function setCoachCard(badge, title, text, badgeCls = '', alert = false) {
     const b = $('coachBadge');
-    b.textContent = badge;
+    b.textContent = badge || getCoachName();
     b.className = `coach-badge ${badgeCls}`;
     $('coachTitle').textContent = title;
     $('coachText').textContent = text;
     $('coachAvatar').classList.toggle('alert', alert);
-    $('coachAvatar').textContent = alert ? '🚨' : '🎓';
+    $('coachAvatar').innerHTML = alert ? '🚨' : (window.VoiceCoach?.getPersona?.()?.id === 'sharp' ? '⚡' : '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>');
   }
 
   // Pointer Drag-and-Drop + Tap-to-Move
@@ -770,6 +852,7 @@
     if (ds.dragging) {
       const targetIdx = squareIndexFromPoint(e.clientX, e.clientY);
       if (targetIdx >= 0 && targetIdx !== ds.from) {
+        skipNextSlide = true;
         attemptMove(ds.from, targetIdx);
       } else {
         renderBoard();
@@ -781,11 +864,13 @@
     const moves = E.legalMoves(state);
     const matching = moves.filter((m) => m.from === from && m.to === to);
     if (!matching.length) {
+      skipNextSlide = false;
       selectedSq = -1;
       renderBoard();
       return;
     }
     if (matching.length > 1 && matching[0].promo) {
+      skipNextSlide = false;
       openPromoModal(matching);
       return;
     }
@@ -831,6 +916,7 @@
       const drop = (quickBefore - evalDropRes.evalCp) * sign;
 
       if ((hungMoved && hungMoved.severity >= 320) || evalDropRes.isMate || drop >= 240) {
+        skipNextSlide = false;
         pendingBlunderMove = { move, moveTimeMs };
         const san = E.toSan(state, move);
         const msg = evalDropRes.isMate
@@ -850,13 +936,24 @@
 
   async function commitMove(move, isBot = false, moveTimeMs = 0) {
     stopShowLine();
+    const epoch = gameEpoch;
     const beforeState = E.cloneState(state);
+    const movedPiece = beforeState.board[move.from];
     const uci = E.toUci(move);
     const san = E.toSan(state, move);
     const isCap = !!state.board[move.to] || !!move.ep;
     const isCastle = !!move.castle;
     const uciSeq = [...history.map((h) => h.uci), uci];
     const isBook = tab === 'play' && history.length < 12 && E.isBookMove(uciSeq);
+    const openingName = E.detectOpening(uciSeq);
+
+    if (!isBot && tab === 'play' && moveTimeMs > 0 && moveTimeMs < 180000) {
+      gamePlayerTimes.push(moveTimeMs);
+      if (moveTimeMs < 2500) gameFastMoves += 1;
+    }
+
+    const doSlide = !skipNextSlide;
+    skipNextSlide = false;
 
     state = E.applyMoveRaw(state, move);
     const entry = { stateBefore: beforeState, move, san, uci, grade: null, evalCp: E.evaluate(state), moveTimeMs };
@@ -867,7 +964,7 @@
     const hadThreat = !!currentThreat;
     viewIndex = -1;
     lastMove = move;
-    arriveSq = move.to;
+    arriveSq = doSlide ? -1 : move.to;
     selectedSq = -1;
     arrows = [];
     currentThreat = null;
@@ -876,6 +973,9 @@
     const check = E.isInCheck(state, state.turn);
     playSound(check ? 'check' : isCastle ? 'castle' : isCap ? 'capture' : 'move');
     renderBoard();
+    if (doSlide && movedPiece) {
+      animateSlideMove(move.from, move.to, move.promo ? { color: movedPiece.color, type: move.promo } : movedPiece);
+    }
 
     // Check game termination
     const nextMoves = E.legalMoves(state);
@@ -887,6 +987,15 @@
         ? ((state.turn !== settings.playerSide || (tab === 'train' && trainMode === 'endgames' && state.turn === 'b')) ? 'win' : 'loss')
         : 'draw';
 
+      if (result === 'win') {
+        const bf = $('boardFrame');
+        if (bf) {
+          bf.classList.remove('victory-pulse');
+          void bf.offsetWidth;
+          bf.classList.add('victory-pulse');
+        }
+      }
+
       if (tab === 'train' && trainMode === 'endgames' && activeEndgame && result === 'win') {
         B.recordEndgameComplete(activeEndgame.id);
         renderEndgamesList();
@@ -895,15 +1004,22 @@
       return;
     }
 
-    // Async deep evaluation & coaching feedback off the UI thread
+    // Async deep evaluation & proactive coaching feedback off the UI thread
     if (settings.grading && !isBot && tab !== 'train') {
+      const evalSeq = ++playerEvalSeq;
       const beforeFen = E.toFen(beforeState);
+      const afterFen = E.toFen(state);
+      const plyCount = history.length;
+      const isOpeningPhase = plyCount <= 10;
+      const rushed = moveTimeMs > 0 && moveTimeMs < 2500 && plyCount >= 4;
+
       workerCall('evaluateMove', { fen: beforeFen, uci, depth: 3, isBook, timeBudgetMs: 220 }).then((res) => {
-        if (!res) return;
+        if (!res || epoch !== gameEpoch) return;
         entry.grade = res.grade;
         entry.evalCp = res.after.evalCp;
-        latestAnalysis = res.after;
         const consequenceText = res.consequence?.short || '';
+        const alert = res.grade.cls === 'grade-blunder' || res.grade.cls === 'grade-mistake';
+        if (alert && tab === 'play') gameBlunders += 1;
 
         if (tab === 'play') {
           B.recordPlayerMove(beforeState, move, san, res.grade, res.before, E, {
@@ -913,24 +1029,51 @@
           });
         }
 
-        const paceNote = moveTimeMs > 0 && moveTimeMs < 2500 && res.grade.loss >= 120
-          ? ' (Moved fast — slow down 2s!)' : '';
-        const text = res.grade.loss <= 55
-          ? (isBook ? `Solid book move in the ${E.detectOpening(uciSeq)}.` : `${san} keeps your position strong!`)
-          : `${consequenceText}${paceNote}`;
-        const alert = res.grade.cls === 'grade-blunder' || res.grade.cls === 'grade-mistake';
-        if (alert) playSound('blunder');
-        if (res.grade.cls === 'grade-brilliant') playSound('brilliant');
-        setCoachCard(`${res.grade.code} ${res.grade.label}`, san, text, res.grade.cls, alert);
+        if (evalSeq === playerEvalSeq) {
+          latestAnalysis = res.after;
+          const paceNote = rushed && res.grade.loss >= 100
+            ? ` (Moved in ${(moveTimeMs / 1000).toFixed(1)}s — pause 2s!)` : '';
+          const text = res.grade.loss <= 55
+            ? (isBook
+              ? ((openingName && openingName !== 'Middlegame / Custom' && openingName !== 'Starting Position')
+                ? `Solid book move in the ${openingName}.`
+                : `Strong opening principle — fighting for the center early!`)
+              : rushed ? `${san} looks okay, just take a calm breath before moving so fast.` : `${san} keeps your position strong!`)
+            : `${consequenceText}${paceNote}`;
 
-        if (res.consequence?.replyLine?.length) {
-          setShowLineBar(E.toFen(state), res.consequence.replyLine);
-        } else if (res.before?.pv?.length) {
-          setShowLineBar(beforeFen, res.before.pv);
-        }
+          if (alert) playSound('blunder');
+          if (res.grade.cls === 'grade-brilliant') playSound('brilliant');
+          setCoachCard(`${res.grade.code} ${res.grade.label}`, san, text, res.grade.cls, alert);
 
-        if (alert && window.VoiceCoach?.hasKey() && window.VoiceCoach.getPrefs().autoSpeak) {
-          runVoiceCoach('explain', `${san}: ${text}`, true);
+          if (res.consequence?.replyLine?.length && res.grade.loss >= 60) {
+            setShowLineBar(afterFen, res.consequence.replyLine);
+          } else if (res.before?.pv?.length && res.grade.loss >= 80) {
+            setShowLineBar(beforeFen, res.before.pv);
+          } else {
+            setShowLineBar('', []);
+          }
+
+          // Automatic real human voice coaching across openings, good moves, blunders & mentality
+          const autoVoice = window.VoiceCoach?.hasKey() && window.VoiceCoach.getPrefs().autoSpeak;
+          if (autoVoice && !gameEnded) {
+            const isGreat = res.grade.cls === 'grade-brilliant' || res.grade.cls === 'grade-great';
+            const playerMoveIdx = Math.ceil(plyCount / 2);
+            const shouldSpeakMove = alert || isGreat || rushed || isCap || check || isCastle || isOpeningPhase || (playerMoveIdx % 2 === 1);
+            if (shouldSpeakMove) {
+              playerCommentUrgent = alert || isGreat;
+              const moveQuality = res.grade.cls === 'grade-blunder' ? 'blunder'
+                : res.grade.cls === 'grade-mistake' ? 'mistake'
+                  : res.grade.cls === 'grade-brilliant' ? 'brilliant'
+                    : res.grade.cls === 'grade-great' ? 'great' : 'good';
+              runVoiceCoach('moveComment', `${san}: ${text}`, true, '', {
+                lastMoveSan: san,
+                moveQuality,
+                isOpening: isOpeningPhase,
+                rushed,
+                moveTimeSec: moveTimeMs > 0 ? (moveTimeMs / 1000).toFixed(1) : ''
+              });
+            }
+          }
         }
 
         updateAccuracyStats();
@@ -946,28 +1089,45 @@
 
     if (shouldAiPlay) {
       botThinking = true;
-      setCoachCard('Adapting', 'Adaptive AI thinking...', 'Matching your level and testing your weak spot.');
       const profile = B.load();
       const fenNow = E.toFen(state);
       const [aiRes] = await Promise.all([
         workerCall('adaptiveMove', { fen: fenNow, profile }),
-        new Promise((r) => setTimeout(r, 300))
+        new Promise((r) => setTimeout(r, 340))
       ]);
       botThinking = false;
-      if (aiRes && aiRes.uci && !gameEnded) {
+      if (epoch !== gameEpoch || gameEnded) return;
+      if (aiRes && aiRes.uci) {
         const mv = E.findMoveByUci(state, aiRes.uci);
         if (mv) {
+          const aiSan = E.toSan(state, mv);
+          const aiCap = !!state.board[mv.to] || !!mv.ep;
           await commitMove(mv, true, 0);
-          // Scan for opponent threat arrow right after AI moves
-          if (settings.threatArrow && !gameEnded) {
-            const threat = await workerCall('threat', { fen: E.toFen(state) });
-            currentThreat = threat || null;
-            if (currentThreat) {
-              setCoachCard('⚠ Threat', 'Watch Opponent\'s Plan', currentThreat.label, 'grade-mistake', true);
-              setShowLineBar(E.toFen(state), currentThreat.pv);
-            }
+          if (epoch !== gameEpoch || gameEnded) return;
+
+          // Silent threat awareness for Coach brain (NO red arrow drawn unless user turned toggle ON!)
+          const threat = await workerCall('threat', { fen: E.toFen(state) });
+          if (epoch !== gameEpoch || gameEnded) return;
+          currentThreat = threat || null;
+          if (settings.threatArrow && currentThreat) {
             renderArrows();
           }
+
+          // Speak conceptually about the opponent's move without spoiling arrows
+          const aiCheck = E.isInCheck(state, state.turn);
+          const autoVoice = window.VoiceCoach?.hasKey() && window.VoiceCoach.getPrefs().autoSpeak;
+          const aiMoveNum = Math.floor(history.length / 2);
+          if (tab === 'play' && autoVoice && !playerCommentUrgent) {
+            const voiceBusy = window.VoiceCoach.isSpeaking() || window.VoiceCoach.getPhase() === 'thinking';
+            const interestingAi = aiCheck || aiCap || !!currentThreat || aiMoveNum % 2 === 0;
+            if (!voiceBusy && interestingAi) {
+              runVoiceCoach('opponentMove', currentThreat ? currentThreat.label : '', true, '', {
+                lastMoveSan: aiSan,
+                moveQuality: aiCheck ? 'check' : aiCap ? 'capture' : 'plan'
+              });
+            }
+          }
+          playerCommentUrgent = false;
         }
       }
     }
@@ -994,6 +1154,9 @@
     const evals = history.map((h) => h.evalCp ?? 0);
     const topHabit = B.getTopHabit(profile);
     const focusHabit = topHabit ? `${topHabit.label}: ${topHabit.advice}` : 'Keep scanning Checks, Captures & Threats before every move.';
+    const avgMoveMs = gamePlayerTimes.length
+      ? Math.round(gamePlayerTimes.reduce((s, t) => s + t, 0) / gamePlayerTimes.length)
+      : 0;
 
     const summary = {
       result,
@@ -1002,23 +1165,55 @@
       accuracy: accNum,
       perfRating,
       moves: history.length,
+      avgMoveMs,
+      fastMoves: gameFastMoves,
+      totalPlayerMoves: gamePlayerTimes.length,
+      blunders: gameBlunders,
       turningPoint: reportTurningPoint,
       evals,
       focusHabit,
       pgn: E.exportPgn(history, { result: result === 'win' ? (settings.playerSide === 'b' ? '0-1' : '1-0') : result === 'loss' ? (settings.playerSide === 'b' ? '1-0' : '0-1') : '1/2-1/2' })
     };
 
+    const wasEvalActive = !!(profile.evaluation && profile.evaluation.active);
+    let updatedProfile = profile;
     if (tab === 'play' && history.length >= 2) {
-      B.recordCompletedGame(summary);
+      updatedProfile = B.recordCompletedGame(summary);
+      if (wasEvalActive) {
+        updatedProfile = B.recordEvaluationGame(summary);
+      }
+    }
+    updateEvalProgressUi();
+
+    const evalJustFinished = wasEvalActive && updatedProfile.evaluation && updatedProfile.evaluation.completed;
+    const evalNextNum = (wasEvalActive && updatedProfile.evaluation && updatedProfile.evaluation.active)
+      ? updatedProfile.evaluation.games.length + 1
+      : 0;
+
+    if (evalJustFinished) {
+      showEvalCompleteModal(updatedProfile, true);
+      return;
     }
 
-    showGameReport(summary, reason);
+    showGameReport(summary, reason, evalNextNum);
+
+    if (window.VoiceCoach?.hasKey() && window.VoiceCoach.getPrefs().autoSpeak) {
+      runVoiceCoach('gameOver', focusHabit, true, '', {
+        result,
+        reason,
+        accuracy: accNum
+      });
+    }
   }
 
-  function showGameReport(summary, reasonLabel = 'Game Complete') {
-    $('gameOverBadge').textContent = `${reasonLabel} • ${summary.result.toUpperCase()}`;
+  function showGameReport(summary, reasonLabel = 'Game Complete', evalNextNum = 0) {
+    $('gameOverBadge').textContent = evalNextNum
+      ? `Eval ${evalNextNum - 1}/3 Done • ${summary.result.toUpperCase()}`
+      : `${reasonLabel} • ${summary.result.toUpperCase()}`;
     $('gameOverBadge').className = `coach-badge ${summary.result === 'win' ? 'grade-best' : summary.result === 'draw' ? 'grade-inacc' : 'grade-blunder'}`;
-    $('gameOverTitle').textContent = summary.result === 'win' ? 'Victory!' : summary.result === 'draw' ? 'Draw Game' : 'Lesson Learned';
+    $('gameOverTitle').textContent = evalNextNum
+      ? `Game ${evalNextNum - 1} Complete!`
+      : summary.result === 'win' ? 'Victory!' : summary.result === 'draw' ? 'Draw Game' : 'Lesson Learned';
     $('reportAccVal').textContent = `${summary.accuracy}%`;
     $('reportPerfVal').textContent = summary.perfRating;
 
@@ -1028,8 +1223,33 @@
       : `<strong>Clean game!</strong> No massive blunders detected.<br/>`;
     $('gameOverText').innerHTML = `${tpHtml}<strong>Next game focus:</strong> ${summary.focusHabit}`;
     $('btnReportDrill').classList.toggle('hidden', !summary.turningPoint);
+    $('btnGameOverNew').textContent = evalNextNum ? `▶ Start Game ${evalNextNum}/3` : 'New Game';
     reportTurningPoint = summary.turningPoint || null;
     $('gameOverModal').classList.remove('hidden');
+  }
+
+  function showEvalCompleteModal(profile, speakAuto = false) {
+    const s = B.getEvaluationSummary(profile || B.load());
+    $('verdictMentality').textContent = s.mentality;
+    $('verdictMentalityNote').textContent = s.mentalityNote;
+    $('verdictElo').textContent = s.estimatedElo;
+    $('verdictAcc').textContent = `${s.avgAccuracy}%`;
+    $('verdictPace').textContent = s.avgMoveSec === '—' ? '—' : `${s.avgMoveSec}s`;
+    $('verdictStrength').textContent = s.topStrength;
+    $('verdictLeak').textContent = s.topLeak;
+    $('verdictPlanList').innerHTML = s.plan.map((item, i) => `<div class="verdict-plan-item"><strong>${i + 1}.</strong> ${item}</div>`).join('');
+    $('evalCompleteModal').classList.remove('hidden');
+
+    if (speakAuto && window.VoiceCoach?.hasKey()) {
+      runVoiceCoach('evalReport', s.mentalityNote, true, '', {
+        mentality: s.mentality,
+        elo: s.estimatedElo,
+        accuracy: s.avgAccuracy,
+        strength: s.topStrength,
+        leak: s.topLeak,
+        planText: s.plan.join(' ')
+      });
+    }
   }
 
   function renderEvalGraph(evals) {
@@ -1095,8 +1315,16 @@
     renderBoard();
   }
 
-  function resetGame() {
+  function resetGame(opts = {}) {
     stopShowLine();
+    window.VoiceCoach?.stopAudio?.();
+    gameEpoch += 1;
+    playerEvalSeq += 1;
+    playerCommentUrgent = false;
+    gamePlayerTimes = [];
+    gameFastMoves = 0;
+    gameBlunders = 0;
+    skipNextSlide = false;
     state = E.parseFen(E.START_FEN);
     history = [];
     positionCounts = new Map([[E.positionKey(state), 1]]);
@@ -1112,15 +1340,34 @@
     flipped = settings.playerSide === 'b';
     resetClocks();
     updateAccuracyStats();
+    updateEvalProgressUi();
     setShowLineBar('', []);
-    setCoachCard('Ready', 'New Adaptive Game', 'No undo, no shortcuts — play sharp like a real match!');
+
+    const p = B.load();
+    const isEval = tab === 'play' && p.evaluation && p.evaluation.active;
+    const evalGameNum = isEval ? Math.min(3, (p.evaluation.games?.length || 0) + 1) : 0;
+    const evalTheme = isEval ? (EVAL_THEMES[evalGameNum - 1] || EVAL_THEMES[0]) : null;
+    if (isEval) {
+      setCoachCard(`Eval ${evalGameNum}/3`, evalTheme.short, `5-minute real game. Stay calm, play your best — no red spoiler lines.`);
+    } else {
+      setCoachCard(getCoachName(), 'New Adaptive Game', 'No undo, no shortcuts, no red lines — I coach your real game live!');
+    }
     renderBoard();
 
+    if (opts.speakWelcome && window.VoiceCoach?.hasKey() && window.VoiceCoach.getPrefs().autoSpeak) {
+      runVoiceCoach('welcome', '', true, '', {
+        evalGameNum,
+        evalTheme: evalTheme ? evalTheme.voice : ''
+      });
+    }
+
     if (tab === 'play' && settings.playerSide === 'b') {
+      const epoch = gameEpoch;
       botThinking = true;
       setTimeout(async () => {
         const res = await workerCall('adaptiveMove', { fen: E.toFen(state), profile: B.load() });
         botThinking = false;
+        if (epoch !== gameEpoch) return;
         if (res && res.uci) {
           const mv = E.findMoveByUci(state, res.uci);
           if (mv) commitMove(mv, true, 0);
@@ -1502,6 +1749,16 @@
 
     const due = B.getDueMistakes(p);
     $('mistakesCountLabel').textContent = `${due.length} due • ${p.mistakes.length} total`;
+    const evalCard = $('evalSummaryCard');
+    if (evalCard) {
+      const doneEval = !!(p.evaluation && p.evaluation.completed && (p.evaluation.games?.length || 0) > 0);
+      evalCard.classList.toggle('hidden', !doneEval);
+      if (doneEval) {
+        const es = B.getEvaluationSummary(p);
+        $('evalCardMentality').textContent = `${es.mentality} • ~${es.estimatedElo}`;
+        $('evalCardBody').textContent = `${es.wins}W/${es.draws}D/${es.losses}L • Avg Acc ${es.avgAccuracy}% • Avg Pace ${es.avgMoveSec}s. Strength: ${es.topStrength}. Top leak: ${es.topLeak}.`;
+      }
+    }
     const mList = $('mistakesList');
     if (!p.mistakes.length) {
       mList.innerHTML = `<div class="card-text-light" style="font-style:italic; margin-top:6px;">No mistakes saved yet — play a game and I'll catch every blunder for spaced review!</div>`;
@@ -1557,7 +1814,9 @@
     $('analyzeCard').classList.toggle('hidden', tab !== 'analyze');
     $('coachCard').classList.toggle('hidden', tab === 'train' && trainMode === 'vision');
     $('movesScroll').classList.toggle('hidden', tab === 'train');
+    $('btnVisionToggle').classList.toggle('hidden', tab === 'play' || (tab === 'train' && trainMode === 'vision'));
     $('btnResignGame').classList.toggle('hidden', !(tab === 'play' && history.length > 0 && !gameEnded));
+    updateEvalProgressUi();
   }
 
   function syncTrainSubUi() {
@@ -1569,6 +1828,7 @@
     $('endgamesCard').classList.toggle('hidden', !(tab === 'train' && trainMode === 'endgames'));
     $('visionTrainerCard').classList.toggle('hidden', !(tab === 'train' && trainMode === 'vision'));
     $('coachCard').classList.toggle('hidden', tab === 'train' && trainMode === 'vision');
+    $('btnVisionToggle').classList.toggle('hidden', tab === 'play' || (tab === 'train' && trainMode === 'vision'));
     if (trainMode !== 'vision') stopVisionDrill();
     else { arrows = []; currentThreat = null; latestAnalysis = null; setShowLineBar('', []); }
   }
@@ -1576,6 +1836,7 @@
   function switchTab(nextTab) {
     stopShowLine();
     stopVisionDrill();
+    gameEpoch += 1;
     tab = nextTab;
     activeMistakeReplay = null;
     syncNavUi();
@@ -1615,7 +1876,7 @@
       if (snap.lastMove) lastMove = snap.lastMove;
       if (snap.trainMode) trainMode = snap.trainMode;
       if (snap.tab && snap.tab !== 'play') { tab = snap.tab; syncNavUi(); syncTrainSubUi(); }
-      return true;
+      return (snap.fen && snap.fen !== E.START_FEN) || (snap.tab && snap.tab !== 'play');
     } catch (_) { return false; }
   }
 
@@ -1640,7 +1901,7 @@
       const info = await res.json();
       const label = `v${info.version} (${info.build})`;
       $('settingsVersionText').textContent = label;
-      $('versionLabel').textContent = `v${info.version} • Adaptive AI`;
+      $('versionLabel').textContent = `v${info.version} • Live AI Coach`;
       const stored = localStorage.getItem(BUILD_STORAGE_KEY);
       if (!stored) {
         localStorage.setItem(BUILD_STORAGE_KEY, info.build);
@@ -1661,6 +1922,7 @@
 
   function registerServiceWorker() {
     if (!('serviceWorker' in navigator)) return;
+    const hadController = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
       reg.addEventListener('updatefound', () => {
@@ -1676,14 +1938,36 @@
     }).catch(() => {});
     let reloaded = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (reloaded) return;
+      if (!hadController || reloaded) return;
       reloaded = true;
       saveReloadSnapshot();
       window.location.reload();
     });
   }
 
+  function startEvaluationFlow() {
+    window.VoiceCoach?.unlockAudio?.();
+    B.startEvaluation();
+    settings.timerMode = 'blitz5';
+    settings.playerSide = 'w';
+    settings.threatArrow = false;
+    savePersisted();
+    $('timerModeSelect').value = 'blitz5';
+    $('playerSideSelect').value = 'w';
+    $('toggleThreat').checked = false;
+    $('evalWelcomeScreen').classList.add('hidden');
+    tab = 'play';
+    syncNavUi();
+    syncTrainSubUi();
+    resetGame({ speakWelcome: true });
+  }
+
   function wireEvents() {
+    // Global first-gesture audio unlock so Android Chrome permits async auto-speak
+    const unlockOnce = () => { window.VoiceCoach?.unlockAudio?.(); };
+    document.addEventListener('pointerdown', unlockOnce, { once: true, passive: true });
+    document.addEventListener('click', unlockOnce, { once: true, passive: true });
+
     document.querySelectorAll('.nav-item').forEach((btn) => {
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
@@ -1700,7 +1984,7 @@
 
     const syncPills = () => {
       $('btnVisionToggle').classList.toggle('active', settings.vision);
-      $('btnThreatToggle').classList.toggle('threat-on', settings.threatArrow);
+      $('toggleVisionSettings').checked = settings.vision;
       $('toggleThreat').checked = settings.threatArrow;
     };
     syncPills();
@@ -1710,24 +1994,17 @@
       savePersisted(); syncPills(); renderBoard();
       if (settings.vision) setCoachCard('X-Ray ON', settings.visionMode === 'hanging' ? 'True Hanging Pieces' : 'All Attacked Pieces', 'Red highlights your vulnerable pieces. Gold highlights enemy targets.');
     });
-    $('btnThreatToggle').addEventListener('click', async () => {
-      settings.threatArrow = !settings.threatArrow;
-      savePersisted(); syncPills();
-      if (settings.threatArrow && isLive()) {
-        currentThreat = await workerCall('threat', { fen: E.toFen(state) });
-      }
-      renderArrows();
-    });
 
     $('btnNewGameTop').addEventListener('click', () => {
+      window.VoiceCoach?.unlockAudio?.();
       if (tab === 'train' && trainMode === 'puzzles') loadPuzzle(B.pickNextPuzzle(B.load(), PUZZLES, solvedPuzzleIds));
       else if (tab === 'train' && trainMode === 'endgames' && activeEndgame) startEndgameDrill(activeEndgame);
-      else { switchTab('play'); resetGame(); }
+      else { switchTab('play'); resetGame({ speakWelcome: true }); }
     });
     $('btnResignGame').addEventListener('click', () => finishGame('loss', 'Resigned'));
 
     $('playerSideSelect').value = settings.playerSide;
-    $('playerSideSelect').addEventListener('change', (e) => { settings.playerSide = e.target.value; savePersisted(); resetGame(); });
+    $('playerSideSelect').addEventListener('change', (e) => { settings.playerSide = e.target.value; savePersisted(); resetGame({ speakWelcome: true }); });
 
     $('btnPuzzleHint').addEventListener('click', () => {
       const hint = activeMistakeReplay ? activeMistakeReplay.reason : PUZZLES[puzzleIdx]?.hint;
@@ -1743,6 +2020,7 @@
         setCoachCard('Invalid FEN', 'Check FEN format', check.error, 'grade-blunder', true);
         return;
       }
+      gameEpoch += 1;
       state = check.state;
       history = []; viewIndex = -1; lastMove = null; selectedSq = -1; arrows = []; currentThreat = null; latestAnalysis = null;
       runCoachScan(true);
@@ -1773,7 +2051,12 @@
     });
 
     // Report modal actions
-    $('btnGameOverNew').addEventListener('click', () => { $('gameOverModal').classList.add('hidden'); switchTab('play'); resetGame(); });
+    $('btnGameOverNew').addEventListener('click', () => {
+      window.VoiceCoach?.unlockAudio?.();
+      $('gameOverModal').classList.add('hidden');
+      switchTab('play');
+      resetGame({ speakWelcome: true });
+    });
     $('btnGameOverClose').addEventListener('click', () => $('gameOverModal').classList.add('hidden'));
     $('btnReportDrill').addEventListener('click', () => {
       const tp = reportTurningPoint;
@@ -1791,6 +2074,44 @@
         });
       }
     });
+
+    // 15-Minute 3-Game Evaluation Welcome & Verdict Actions
+    $('btnStartEvaluation').addEventListener('click', startEvaluationFlow);
+    $('btnSkipEvaluation').addEventListener('click', () => {
+      window.VoiceCoach?.unlockAudio?.();
+      B.dismissEvaluation();
+      $('evalWelcomeScreen').classList.add('hidden');
+      updateEvalProgressUi();
+      if (window.VoiceCoach?.hasKey() && window.VoiceCoach.getPrefs().autoSpeak) {
+        runVoiceCoach('welcome', '', true);
+      }
+    });
+    $('btnWelcomeVoiceSetup').addEventListener('click', () => openVoiceModal());
+    $('btnOpenEvalWelcome').addEventListener('click', () => {
+      syncVoiceStatusUi();
+      $('evalWelcomeScreen').classList.remove('hidden');
+    });
+    $('btnReplayEvalVerdict').addEventListener('click', () => {
+      window.VoiceCoach?.unlockAudio?.();
+      showEvalCompleteModal(B.load(), true);
+    });
+    $('btnVerdictSpeak').addEventListener('click', () => {
+      window.VoiceCoach?.unlockAudio?.();
+      const s = B.getEvaluationSummary(B.load());
+      runVoiceCoach('evalReport', s.mentalityNote, false, '', {
+        mentality: s.mentality,
+        elo: s.estimatedElo,
+        accuracy: s.avgAccuracy,
+        strength: s.topStrength,
+        leak: s.topLeak,
+        planText: s.plan.join(' ')
+      });
+    });
+    $('btnVerdictTrain').addEventListener('click', () => {
+      $('evalCompleteModal').classList.add('hidden');
+      $('btnTrainWeakness').click();
+    });
+    $('btnVerdictClose').addEventListener('click', () => $('evalCompleteModal').classList.add('hidden'));
 
     // Coach dashboard actions
     $('btnStartPlacement').addEventListener('click', () => {
@@ -1818,6 +2139,8 @@
     $('toggleBlunderGuard').addEventListener('change', (e) => { settings.blunderGuard = e.target.checked; savePersisted(); });
     $('toggleThreat').checked = settings.threatArrow;
     $('toggleThreat').addEventListener('change', (e) => { settings.threatArrow = e.target.checked; savePersisted(); syncPills(); renderArrows(); });
+    $('toggleVisionSettings').checked = settings.vision;
+    $('toggleVisionSettings').addEventListener('change', (e) => { settings.vision = e.target.checked; savePersisted(); syncPills(); renderBoard(); });
     $('toggleStudyMode').checked = settings.studyMode;
     $('toggleStudyMode').addEventListener('change', (e) => { settings.studyMode = e.target.checked; savePersisted(); });
     $('toggleGrading').checked = settings.grading;
@@ -1869,36 +2192,67 @@
     $('btnInstallApp').addEventListener('click', triggerInstall);
     $('btnInstallSettings').addEventListener('click', triggerInstall);
 
-    // --- Realistic Human Voice Coach v4.0 ---
+    // --- Live AI Voice Coach v5.0 (Coach Leo & Coach Maya) ---
     const VC = window.VoiceCoach;
     const syncVoiceStatusUi = () => {
       if (!VC) return;
       const ready = VC.hasKey();
       const prefs = VC.getPrefs();
-      const persona = VC.PERSONAS[prefs.persona] || VC.PERSONAS.mentor;
-      $('voiceStatusLabel').textContent = ready ? `Active • ${persona.voice}` : 'Setup needed';
+      const persona = VC.getPersona();
+      $('voiceStatusLabel').textContent = ready ? `${persona.name} • ${persona.voice}` : 'Setup needed';
       $('voiceApiKeyInput').value = VC.getApiKey();
       $('voicePersonaSelect').value = prefs.persona;
       $('voiceCustomIdInput').value = prefs.customVoiceId || '';
       $('toggleVoiceAutoSpeak').checked = !!prefs.autoSpeak;
       $('toggleVoiceStudio').checked = !!prefs.studioQuality;
+
+      const hp = $('headerVoicePill') || $('btnHeaderVoiceState');
+      if (hp) {
+        hp.classList.toggle('ready', ready);
+        $('headerVoiceLabel').textContent = ready ? persona.name : 'Voice off';
+      }
+      const wb = $('welcomeVoiceBar');
+      if (wb) {
+        wb.classList.toggle('ready', ready);
+        $('welcomeVoiceStatus').textContent = ready
+          ? `🎙 ${persona.name} is ready (${prefs.autoSpeak ? 'auto-speak ON' : 'auto-speak OFF'})`
+          : '🎙 Connect your Gemini key for live human voice';
+        $('btnWelcomeVoiceSetup').textContent = ready ? 'Voice ✓' : 'Voice Key';
+      }
     };
 
     const openVoiceModal = (msg = '') => {
+      window.VoiceCoach?.unlockAudio?.();
       syncVoiceStatusUi();
       $('voiceModalFeedback').textContent = msg;
       $('voiceSetupModal').classList.remove('hidden');
     };
 
     if (VC) {
-      VC.onSpeakingChange((active) => {
+      VC.onSpeakingChange((active, phase) => {
+        const isThinking = phase === 'thinking';
+        const pill = $('btnHeaderVoiceState');
         $('coachAvatar').classList.toggle('speaking', active);
+        $('coachAvatar').classList.toggle('thinking', isThinking);
+        $('coachWave').classList.toggle('hidden', !active);
+        $('headerVoiceWave').classList.toggle('hidden', !active);
+        if (pill) {
+          pill.classList.toggle('speaking', active);
+          pill.classList.toggle('thinking', isThinking);
+          pill.classList.toggle('error', false);
+          $('headerVoiceLabel').textContent = active ? 'Speaking' : isThinking ? 'Thinking...' : (VC.hasKey() ? VC.getPersona().name : 'Voice off');
+        }
         $('btnCoachSpeakInline').classList.toggle('speaking', active);
-        $('btnCoachSpeakInline').textContent = active ? '■ Stop' : '🔊 Voice';
+        $('btnCoachSpeakInline').textContent = active ? '■ Stop' : isThinking ? '...' : '🔊 Voice';
         document.querySelectorAll('.voice-chip-btn').forEach((el) => el.classList.toggle('speaking', active));
       });
     }
 
+    $('btnHeaderVoiceState').addEventListener('click', () => {
+      window.VoiceCoach?.unlockAudio?.();
+      if (VC?.isSpeaking()) { VC.stopAudio(); return; }
+      openVoiceModal(VC?.getLastError() ? `Last issue: ${VC.getLastError()}` : '');
+    });
     $('btnOpenVoiceSetup').addEventListener('click', () => openVoiceModal());
     $('btnCloseVoiceModal').addEventListener('click', () => $('voiceSetupModal').classList.add('hidden'));
 
@@ -1915,48 +2269,52 @@
     };
 
     $('btnSaveVoiceKey').addEventListener('click', () => {
+      window.VoiceCoach?.unlockAudio?.();
       saveVoiceModalFields();
       if (!VC?.hasKey()) {
         $('voiceModalFeedback').textContent = 'Paste a valid Gemini API key from Google AI Studio first.';
         return;
       }
-      $('voiceModalFeedback').textContent = 'Saved on your phone! Tap Hear Sample to test.';
+      $('voiceModalFeedback').textContent = `${VC.getPersona().name} enabled! Tap Hear Sample to verify.`;
       setTimeout(() => $('voiceSetupModal').classList.add('hidden'), 650);
     });
 
     const handleTestVoice = async (feedbackEl) => {
+      window.VoiceCoach?.unlockAudio?.();
       saveVoiceModalFields();
       if (!VC?.hasKey()) { openVoiceModal('Paste your Gemini API key first to hear the real voice!'); return; }
       if (feedbackEl) feedbackEl.textContent = 'Generating realistic human voice...';
       try {
         await VC.testVoiceSample();
-        if (feedbackEl) feedbackEl.textContent = 'Playing real Gemini 3.8 human voice!';
+        if (feedbackEl) feedbackEl.textContent = `Playing ${VC.getPersona().name} via Gemini 3.8 TTS!`;
       } catch (err) {
         if (feedbackEl) feedbackEl.textContent = `Voice error: ${err.message}`;
+        const pill = $('btnHeaderVoiceState');
+        if (pill) pill.classList.add('error');
       }
     };
     $('btnTestVoiceSample').addEventListener('click', () => handleTestVoice($('voiceModalFeedback')));
     $('btnSettingsTestVoice').addEventListener('click', () => handleTestVoice(null));
 
     $('btnCoachSpeakInline').addEventListener('click', async () => {
+      window.VoiceCoach?.unlockAudio?.();
       if (!VC) return;
       if (VC.isSpeaking()) { VC.stopAudio(); return; }
       if (!VC.hasKey()) { openVoiceModal(); return; }
       const txt = `${$('coachTitle').textContent}. ${$('coachText').textContent}`;
-      $('btnCoachSpeakInline').textContent = '...';
       try {
         await VC.speakText(txt);
       } catch (err) {
-        $('btnCoachSpeakInline').textContent = '🔊 Voice';
-        setCoachCard('Voice Error', 'Could not speak', err.message, 'grade-inacc', true);
+        setCoachCard('Voice Error', 'Could not play voice', err.message, 'grade-inacc', true);
       }
     });
 
-    $('btnAskThink').addEventListener('click', () => runVoiceCoach('think'));
-    $('btnAskOpening').addEventListener('click', () => runVoiceCoach('opening'));
-    $('btnAskExplain').addEventListener('click', () => runVoiceCoach('explain'));
+    $('btnAskThink').addEventListener('click', () => { window.VoiceCoach?.unlockAudio?.(); runVoiceCoach('think'); });
+    $('btnAskOpening').addEventListener('click', () => { window.VoiceCoach?.unlockAudio?.(); runVoiceCoach('opening'); });
+    $('btnAskExplain').addEventListener('click', () => { window.VoiceCoach?.unlockAudio?.(); runVoiceCoach('explain'); });
 
     const submitCoachChat = () => {
+      window.VoiceCoach?.unlockAudio?.();
       const q = $('coachQuestionInput').value.trim();
       if (!q) return;
       $('coachQuestionInput').value = '';
@@ -1970,18 +2328,19 @@
     syncVoiceStatusUi();
   }
 
-  async function runVoiceCoach(mode, alertText = '', silentIfMissing = false, userQuestion = '') {
+  async function runVoiceCoach(mode, alertText = '', isAuto = false, userQuestion = '', extra = {}) {
     const VC = window.VoiceCoach;
     if (!VC) return;
-    if (VC.isSpeaking() && !silentIfMissing) { VC.stopAudio(); return; }
+    if (VC.isSpeaking() && !isAuto) { VC.stopAudio(); return; }
     if (!VC.hasKey()) {
-      if (!silentIfMissing) {
+      if (!isAuto) {
         $('voiceModalFeedback').textContent = 'Connect your free Gemini key once inside the app (never share it in chat!)';
         $('voiceSetupModal').classList.remove('hidden');
       }
       return;
     }
 
+    const epoch = gameEpoch;
     const s = displayedState();
     const profile = B.load();
     const weakest = B.getWeakestArea(profile);
@@ -1990,13 +2349,24 @@
     const recentMoves = history.slice(-6).map((h) => h.san).join(' ');
     const opening = E.detectOpening(history.map((h) => h.uci));
 
-    if (!silentIfMissing) {
-      setCoachCard('Thinking', 'Coach AI reading the board...', 'Analyzing your exact position, habits, and question...');
+    if (!isAuto) {
+      setCoachCard('Thinking', `${getCoachName()} reading the board...`, 'Analyzing your position, habits, and question...');
     }
 
     try {
       const analysis = latestAnalysis || await workerCall('analyze', { fen: E.toFen(s), depth: 2, timeBudgetMs: 180 });
-      const spoken = await VC.coachSpeak({
+      if (epoch !== gameEpoch && mode !== 'evalReport' && mode !== 'gameOver') return;
+
+      const badgeLbl = mode === 'opening' ? 'Opening Plan'
+        : mode === 'think' ? 'Think First'
+          : mode === 'chat' ? getCoachName()
+            : mode === 'welcome' ? getCoachName()
+              : mode === 'opponentMove' ? 'Read the Board'
+                : mode === 'evalReport' ? 'Verdict'
+                  : mode === 'gameOver' ? 'Wrap-Up'
+                    : getCoachName();
+
+      const spoken = await VC.generateAndSpeak({
         mode,
         userQuestion,
         opening,
@@ -2013,15 +2383,30 @@
         elo: profile.elo,
         weakestSkill: weakest.title,
         topHabit: habit ? `${habit.label} (${habit.count}x)` : 'none yet',
-        alertText: alertText || $('coachText').textContent
+        alertText: alertText || $('coachText').textContent,
+        ...extra
+      }, (readyText) => {
+        if (epoch !== gameEpoch && mode !== 'evalReport' && mode !== 'gameOver') return;
+        const heading = mode === 'chat' ? "Here's how to think:"
+          : mode === 'welcome' ? (extra.evalGameNum ? `Eval Game ${extra.evalGameNum}/3` : `Let's play smart`)
+            : mode === 'opponentMove' ? `Opponent played ${extra.lastMoveSan || ''}`
+              : mode === 'moveComment' ? (extra.lastMoveSan || getCoachName())
+                : mode === 'evalReport' ? (extra.mentality || 'Your Verdict')
+                  : (opening !== 'Starting Position' ? opening : 'Coach Advice');
+        const cls = (extra.moveQuality === 'blunder' || extra.moveQuality === 'mistake') ? 'grade-mistake' : 'grade-best';
+        setCoachCard(badgeLbl, heading, readyText, cls, extra.moveQuality === 'blunder');
       });
-      if (!silentIfMissing && spoken) {
-        const badgeLbl = mode === 'opening' ? 'Opening Plan' : mode === 'think' ? 'Think First' : mode === 'chat' ? 'Coach Answer' : 'Coach';
-        setCoachCard(badgeLbl, mode === 'chat' ? 'Here\'s how to think:' : (opening !== 'Starting Position' ? opening : 'Coach Advice'), spoken, 'grade-best');
-      }
+      return spoken;
     } catch (err) {
-      if (!silentIfMissing) {
-        setCoachCard('Voice Error', 'Check API Key', err.message, 'grade-inacc', true);
+      const now = Date.now();
+      const pill = $('btnHeaderVoiceState');
+      if (pill) {
+        pill.classList.add('error');
+        $('headerVoiceLabel').textContent = 'Voice err';
+      }
+      if (!isAuto || now - lastAutoVoiceErrorTs > 12000) {
+        lastAutoVoiceErrorTs = now;
+        setCoachCard('Voice Error', 'Voice coach issue', err.message, 'grade-inacc', true);
       }
     }
   }
@@ -2033,11 +2418,20 @@
   initWorker();
   wireEvents();
   positionCounts.set(E.positionKey(state), 1);
-  restoreReloadSnapshot();
+  const restored = restoreReloadSnapshot();
   resetClocks();
   startClockLoop();
   registerServiceWorker();
+  syncNavUi();
   renderBoard();
+
+  // Show cinematic 15-Minute 3-Game Evaluation Welcome Screen on first run
+  const bootProfile = B.load();
+  const ev = bootProfile.evaluation || {};
+  if (!restored && !ev.started && !ev.completed) {
+    $('evalWelcomeScreen').classList.remove('hidden');
+  }
+
   checkForUpdates(false);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') checkForUpdates(false);

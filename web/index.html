@@ -20,7 +20,7 @@
         <img src="./icon.svg" alt="ChessCoach" />
         <div>
           <div class="brand-title">ChessCoach Pro</div>
-          <div class="brand-sub" id="versionLabel">v3.0 • Adaptive AI</div>
+          <div class="brand-sub" id="versionLabel">v5.0 • Live AI Coach</div>
         </div>
       </div>
       <div class="top-actions">
@@ -47,12 +47,29 @@
           <button class="seg-btn" data-train="vision">Vision</button>
         </div>
 
-        <!-- Opening & Tactical Toggles -->
+        <!-- 3-Game 15-Min Evaluation Progress Strip -->
+        <div class="eval-progress-bar hidden" id="evalProgressBar">
+          <div class="eval-progress-left">
+            <span class="eval-pill-tag" id="evalGameTag">EVAL 1/3</span>
+            <span class="eval-theme-text" id="evalThemeText">Opening &amp; Focus • 5:00</span>
+          </div>
+          <div class="eval-dots" id="evalDots">
+            <span class="eval-dot active"></span>
+            <span class="eval-dot"></span>
+            <span class="eval-dot"></span>
+          </div>
+        </div>
+
+        <!-- Opening & Live Coach Status (NO red threat spoiler pill on Play) -->
         <div class="status-row">
           <div class="opening-chip" id="openingChip">Starting Position</div>
           <div class="status-pills">
-            <button class="vision-pill" id="btnThreatToggle" title="Show opponent threat arrow">⚠ Threat</button>
-            <button class="vision-pill" id="btnVisionToggle" title="Highlight true hanging pieces">👁 X-Ray</button>
+            <button class="vision-pill hidden" id="btnVisionToggle" title="Highlight true hanging pieces">👁 X-Ray</button>
+            <button class="coach-live-pill" id="btnHeaderVoiceState" title="Coach voice status">
+              <span class="live-dot" id="headerVoiceDot"></span>
+              <span id="headerVoiceLabel">Coach Leo</span>
+              <span class="voice-wave hidden" id="headerVoiceWave"><i></i><i></i><i></i></span>
+            </button>
           </div>
         </div>
 
@@ -80,6 +97,7 @@
           </div>
           <div class="board-frame" id="boardFrame">
             <div class="board-grid" id="boardGrid"></div>
+            <div class="slide-layer" id="slideLayer"></div>
             <svg class="arrows-svg" id="arrowsSvg" viewBox="0 0 800 800"></svg>
             <div class="vision-banner hidden" id="visionBanner">
               <div class="vision-target-prompt" id="visionTargetPrompt">e4</div>
@@ -105,17 +123,20 @@
         <!-- Coach Speech Bubble -->
         <section class="card" id="coachCard">
           <div class="coach-bubble-wrap">
-            <div class="coach-avatar" id="coachAvatar">🎓</div>
+            <div class="coach-avatar" id="coachAvatar"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></div>
             <div class="coach-speech">
               <div class="coach-head">
-                <span class="coach-badge" id="coachBadge">Coach</span>
-                <div style="display:flex; align-items:center; gap:6px;">
+                <div style="display:flex; align-items:center; gap:5px; min-width:0;">
+                  <span class="coach-badge" id="coachBadge">Coach Leo</span>
+                  <span class="voice-wave dark hidden" id="coachWave"><i></i><i></i><i></i></span>
+                </div>
+                <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
                   <button class="voice-btn-inline" id="btnCoachSpeakInline">🔊 Voice</button>
-                  <span class="mono" id="turnBadge">White to move</span>
+                  <span class="mono" id="turnBadge">White</span>
                 </div>
               </div>
-              <div class="coach-title" id="coachTitle">Tap or drag a piece to begin</div>
-              <div class="coach-text" id="coachText">I read your speed, habits, and exact mistakes — then train your weak spots automatically.</div>
+              <div class="coach-title" id="coachTitle">Ready when you are</div>
+              <div class="coach-text" id="coachText">I watch your pacing, mentality, and strategy automatically — no red spoiler lines, just real coaching.</div>
               <div class="show-line-bar hidden" id="showLineBar">
                 <button class="mini-link-btn" id="btnShowLine">▶ Show Line</button>
                 <span class="mono" id="showLinePreview"></span>
@@ -125,10 +146,10 @@
           <div class="voice-ask-row" id="voiceAskRow">
             <button class="voice-chip-btn" id="btnAskThink">🧠 Guide me</button>
             <button class="voice-chip-btn" id="btnAskOpening">📖 Opening plan</button>
-            <button class="voice-chip-btn" id="btnAskExplain">⚠ What changed?</button>
+            <button class="voice-chip-btn" id="btnAskExplain">💡 What changed?</button>
           </div>
           <div style="display:flex; gap:6px; margin-top:7px;" id="coachChatRow">
-            <input id="coachQuestionInput" type="text" placeholder="Ask coach why or share your idea..." style="flex:1; background:var(--surface-2); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:8px 10px; font-size:12px;" />
+            <input id="coachQuestionInput" type="text" placeholder="Ask Coach anything about your plan..." style="flex:1; background:var(--surface-2); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:8px 10px; font-size:12px;" />
             <button class="pill-btn emerald" id="btnAskSend" style="padding:0 14px;">Ask</button>
           </div>
         </section>
@@ -271,10 +292,22 @@
           </div>
         </div>
 
+        <div class="card hidden" id="evalSummaryCard">
+          <div class="coach-head">
+            <span class="coach-badge grade-best" id="evalCardMentality">Calm Strategist</span>
+            <button class="pill-btn emerald" id="btnReplayEvalVerdict">🔊 Hear</button>
+          </div>
+          <div class="card-title-light" style="margin-top:6px;">Your 15-Min Evaluation Verdict</div>
+          <div class="card-text-light" id="evalCardBody"></div>
+        </div>
+
         <div class="card">
           <div class="coach-head">
             <span class="card-title-light">Today's Adaptive Missions</span>
-            <button class="pill-btn emerald" id="btnStartPlacement">Diagnose Me</button>
+            <div style="display:flex; gap:5px;">
+              <button class="pill-btn emerald" id="btnOpenEvalWelcome">3-Game Eval</button>
+              <button class="pill-btn" id="btnStartPlacement">Puzzles</button>
+            </div>
           </div>
           <div id="dailyMissionsList"></div>
         </div>
@@ -325,8 +358,12 @@
           <input type="checkbox" id="toggleBlunderGuard" checked />
         </div>
         <div class="toggle-row">
-          <span>Opponent Threat Arrow (red)</span>
-          <input type="checkbox" id="toggleThreat" checked />
+          <span>Opponent Threat Arrow (red, off by default)</span>
+          <input type="checkbox" id="toggleThreat" />
+        </div>
+        <div class="toggle-row">
+          <span>Vision X-Ray Highlights</span>
+          <input type="checkbox" id="toggleVisionSettings" />
         </div>
         <div class="toggle-row">
           <span>Study Mode (concept before arrow)</span>
@@ -382,11 +419,11 @@
 
         <div class="card" style="background: var(--surface-2);">
           <div class="coach-head">
-            <span class="coach-badge grade-great">Realistic Human Voice</span>
+            <span class="coach-badge grade-great">Live AI Voice Coach</span>
             <span class="mono" id="voiceStatusLabel">Setup needed</span>
           </div>
           <div class="card-text-light">
-            Powered by <strong>Gemini Helium</strong> + <strong>Gemini 3.8 TTS</strong> for natural human voice coaching — zero robotic browser TTS. Your key stays only on your phone.
+            Powered by <strong>Gemini 4 Hydrogen</strong> + <strong>Gemini 3.8 TTS</strong> for natural human coaching (Coach Leo &amp; Coach Maya). Your key stays only on your phone.
           </div>
           <div class="coach-actions">
             <button class="btn primary" id="btnOpenVoiceSetup">🎙 Configure Voice</button>
@@ -397,7 +434,7 @@
         <div class="card" style="background: var(--surface-2);">
           <div class="coach-head">
             <span class="coach-badge grade-best">Zero-Tap Auto-Update</span>
-            <span class="mono" id="settingsVersionText">v4.0.0</span>
+            <span class="mono" id="settingsVersionText">v5.0.0</span>
           </div>
           <div class="card-text-light" id="settingsUpdateStatus">
             Silently updates itself from GitHub Pages while preserving your live game.
@@ -485,12 +522,12 @@
   <div id="voiceSetupModal" class="modal-backdrop hidden">
     <div class="modal" style="text-align:left;">
       <div class="coach-head">
-        <span class="coach-badge grade-great">Real Human Voice</span>
+        <span class="coach-badge grade-great">Live AI Voice Coach</span>
         <button class="pill-btn" id="btnCloseVoiceModal" style="padding:4px 9px;">✕</button>
       </div>
-      <div class="card-title-light" style="margin-top:8px; font-size:17px;">Turn On Your AI Voice Coach</div>
+      <div class="card-title-light" style="margin-top:8px; font-size:17px;">Turn On Coach Leo &amp; Coach Maya</div>
       <div class="card-text-light">
-        Uses <strong>Gemini 3.8 TTS</strong> for realistic human speech (no robotic TTS). Your API key is stored <strong>only on your phone</strong> — never uploaded to GitHub.
+        Uses <strong>Gemini 4 Hydrogen</strong> + <strong>Gemini 3.8 TTS</strong> for natural human voice coaching. Your API key stays <strong>only on your phone</strong> — never uploaded to GitHub.
       </div>
       <a class="voice-setup-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">1. Get a free key at Google AI Studio ↗</a>
 
@@ -500,10 +537,10 @@
       </div>
 
       <div class="field">
-        <label for="voicePersonaSelect">Coach Voice &amp; Style</label>
+        <label for="voicePersonaSelect">Choose Your Coach</label>
         <select id="voicePersonaSelect">
-          <option value="mentor">Calm GM Mentor (Puck — warm &amp; patient)</option>
-          <option value="sharp">Sharp Tactician (Kore — crisp &amp; energetic)</option>
+          <option value="mentor">Coach Leo — Calm GM Mentor (Puck)</option>
+          <option value="sharp">Coach Maya — Sharp Tactician (Kore)</option>
         </select>
       </div>
 
@@ -513,7 +550,7 @@
       </div>
 
       <div class="toggle-row" style="border-bottom:none; padding-bottom:4px;">
-        <span style="font-size:12.5px;">Auto-speak on blunders &amp; threats</span>
+        <span style="font-size:12.5px;">Auto-speak on moves, ideas &amp; mentality</span>
         <input type="checkbox" id="toggleVoiceAutoSpeak" checked />
       </div>
       <div class="toggle-row" style="border-bottom:none; padding-top:2px;">
@@ -527,6 +564,113 @@
         <button class="btn primary" id="btnSaveVoiceKey">Save &amp; Enable</button>
         <button class="btn gold" id="btnTestVoiceSample">▶ Hear Sample</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Full-Screen 15-Minute 3-Game Evaluation Welcome Screen -->
+  <div id="evalWelcomeScreen" class="welcome-overlay hidden" role="dialog" aria-modal="true">
+    <div class="welcome-sheet">
+      <div class="welcome-hero">
+        <div class="welcome-avatar-ring">
+          <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+            <line x1="12" x2="12" y1="19" y2="22"/>
+          </svg>
+        </div>
+        <div class="welcome-kicker">15-Minute Diagnostic Assessment</div>
+        <h1 class="welcome-title">Meet Your Personal<br/>Chess Coach</h1>
+        <p class="welcome-sub">
+          Play <strong>3 real 5-minute games</strong>. No red lines, no hints, no shortcuts. I watch your speed, mentality, and strategy — then build your exact plan to get better.
+        </p>
+      </div>
+
+      <div class="welcome-steps">
+        <div class="welcome-step">
+          <div class="welcome-step-num">1</div>
+          <div style="flex:1; min-width:0;">
+            <div class="welcome-step-title">
+              <span>Opening &amp; Focus</span>
+              <span class="welcome-step-time">5:00</span>
+            </div>
+            <div class="welcome-step-desc">Checks center control, early development, and whether you rush or stay calm.</div>
+          </div>
+        </div>
+        <div class="welcome-step">
+          <div class="welcome-step-num">2</div>
+          <div style="flex:1; min-width:0;">
+            <div class="welcome-step-title">
+              <span>Tactics &amp; Defense</span>
+              <span class="welcome-step-time">5:00</span>
+            </div>
+            <div class="welcome-step-desc">Tests threat awareness, hanging pieces, and how you handle pressure.</div>
+          </div>
+        </div>
+        <div class="welcome-step">
+          <div class="welcome-step-num">3</div>
+          <div style="flex:1; min-width:0;">
+            <div class="welcome-step-title">
+              <span>Strategy &amp; Endgame</span>
+              <span class="welcome-step-time">5:00</span>
+            </div>
+            <div class="welcome-step-desc">Measures planning, conversion, and builds your personal mentality verdict.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="welcome-voice-bar" id="welcomeVoiceBar">
+        <span id="welcomeVoiceStatus">🎙 Voice coach ready once connected</span>
+        <button class="pill-btn" id="btnWelcomeVoiceSetup" style="padding:5px 9px; font-size:10.5px;">Voice Key</button>
+      </div>
+
+      <div style="display:flex; flex-direction:column; gap:6px; margin-top:2px;">
+        <button class="btn primary welcome-cta" id="btnStartEvaluation">▶ Start Evaluation (Game 1/3)</button>
+        <button class="welcome-skip-btn" id="btnSkipEvaluation">Skip to Free Play</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3-Game Evaluation Complete Verdict Modal -->
+  <div id="evalCompleteModal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="coach-badge grade-best" id="verdictBadge">Evaluation Complete</div>
+      <div class="card-title-light" id="verdictMentality" style="margin-top:8px; font-size:21px;">Calm Strategist</div>
+      <div class="card-text-light" id="verdictMentalityNote"></div>
+
+      <div class="verdict-grid">
+        <div class="verdict-stat">
+          <div class="verdict-stat-val" id="verdictElo">900</div>
+          <div class="verdict-stat-lbl">Est. Rating</div>
+        </div>
+        <div class="verdict-stat">
+          <div class="verdict-stat-val" id="verdictAcc">70%</div>
+          <div class="verdict-stat-lbl">Avg Accuracy</div>
+        </div>
+        <div class="verdict-stat">
+          <div class="verdict-stat-val" id="verdictPace">3.4s</div>
+          <div class="verdict-stat-lbl">Avg Pace</div>
+        </div>
+      </div>
+
+      <div class="stats-grid" style="margin-top:8px; text-align:left;">
+        <div class="stat-box" style="flex-direction:column; align-items:flex-start; gap:2px;">
+          <span class="stat-label" style="color:var(--emerald);">TOP STRENGTH</span>
+          <span style="font-size:12px; font-weight:800; color:#fff;" id="verdictStrength">Tactics</span>
+        </div>
+        <div class="stat-box" style="flex-direction:column; align-items:flex-start; gap:2px;">
+          <span class="stat-label" style="color:#ef8e8c;">BIGGEST LEAK</span>
+          <span style="font-size:12px; font-weight:800; color:#fff;" id="verdictLeak">Hanging Pieces</span>
+        </div>
+      </div>
+
+      <div class="card-title-light" style="text-align:left; font-size:12.5px; margin-top:11px;">Your Personal GM Plan</div>
+      <div class="verdict-plan-list" id="verdictPlanList"></div>
+
+      <div class="coach-actions" style="margin-top:12px;">
+        <button class="btn gold" id="btnVerdictSpeak">🔊 Hear Verdict</button>
+        <button class="btn primary" id="btnVerdictTrain">Start Plan</button>
+      </div>
+      <button class="welcome-skip-btn" id="btnVerdictClose" style="width:100%; margin-top:2px;">Close &amp; Play Free</button>
     </div>
   </div>
 

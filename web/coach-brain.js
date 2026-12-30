@@ -104,7 +104,17 @@
       openingMastery: {}, // { openingId: { attempts, mastered } }
       endgameDone: {}, // { endgameId: true }
       mistakes: [], // SM-2 entries
-      games: [] // last 15 saved game summaries
+      games: [], // last 15 saved game summaries
+      evaluation: {
+        active: false,
+        started: false,
+        completed: false,
+        targetGames: 3,
+        timePerGameMs: 300000,
+        startedAt: 0,
+        completedAt: 0,
+        games: []
+      }
     };
   }
 
@@ -129,6 +139,11 @@
         habits: { ...d.habits, ...(p.habits || {}) },
         speed: { ...d.speed, ...(p.speed || {}) },
         daily: { ...d.daily, ...(p.daily || {}) },
+        evaluation: {
+          ...d.evaluation,
+          ...(p.evaluation || {}),
+          games: Array.isArray(p.evaluation?.games) ? p.evaluation.games : []
+        },
         openingMastery: p.openingMastery || {},
         endgameDone: p.endgameDone || {},
         mistakes: Array.isArray(p.mistakes) ? p.mistakes : [],
@@ -505,6 +520,142 @@
     return 'strong';
   }
 
+  function startEvaluation() {
+    const p = load();
+    touchDaily(p);
+    p.evaluation = {
+      active: true,
+      started: true,
+      completed: false,
+      targetGames: 3,
+      timePerGameMs: 300000,
+      startedAt: Date.now(),
+      completedAt: 0,
+      games: []
+    };
+    save(p);
+    return p;
+  }
+
+  function dismissEvaluation() {
+    const p = load();
+    p.evaluation = {
+      ...(p.evaluation || defaultProfile().evaluation),
+      active: false,
+      started: true
+    };
+    save(p);
+    return p;
+  }
+
+  function recordEvaluationGame(gameSummary) {
+    const p = load();
+    if (!p.evaluation || !p.evaluation.active) return p;
+    p.evaluation.games.push({
+      result: gameSummary.result || 'loss',
+      accuracy: Number(gameSummary.accuracy || 65),
+      perfRating: Number(gameSummary.perfRating || p.elo),
+      moves: Number(gameSummary.moves || 0),
+      avgMoveMs: Number(gameSummary.avgMoveMs || 0),
+      fastMoves: Number(gameSummary.fastMoves || 0),
+      totalPlayerMoves: Number(gameSummary.totalPlayerMoves || 0),
+      blunders: Number(gameSummary.blunders || 0),
+      opening: gameSummary.opening || 'Game',
+      focusHabit: gameSummary.focusHabit || '',
+      side: gameSummary.side || 'w',
+      ts: Date.now()
+    });
+    if (p.evaluation.games.length >= (p.evaluation.targetGames || 3)) {
+      p.evaluation.active = false;
+      p.evaluation.completed = true;
+      p.evaluation.completedAt = Date.now();
+      p.calibrated = true;
+      p.eloConfidence = Math.min(100, Math.max(p.eloConfidence || 0, 75));
+      addXp(p, 120);
+    }
+    save(p);
+    return p;
+  }
+
+  function getEvaluationSummary(profile) {
+    const p = profile || load();
+    const games = p.evaluation?.games || [];
+    const n = games.length;
+    const wins = games.filter((g) => g.result === 'win').length;
+    const draws = games.filter((g) => g.result === 'draw').length;
+    const losses = games.filter((g) => g.result === 'loss').length;
+    const avgAccuracy = n ? Math.round(games.reduce((s, g) => s + (g.accuracy || 65), 0) / n) : 0;
+    const avgPerf = n ? Math.round(games.reduce((s, g) => s + (g.perfRating || p.elo), 0) / n) : p.elo;
+    const totalBlunders = games.reduce((s, g) => s + (g.blunders || 0), 0);
+    const totalFast = games.reduce((s, g) => s + (g.fastMoves || 0), 0);
+    const totalPMoves = games.reduce((s, g) => s + (g.totalPlayerMoves || 0), 0);
+    const fastRatePct = totalPMoves ? Math.round((totalFast / totalPMoves) * 100) : 0;
+    const validTimes = games.filter((g) => g.avgMoveMs > 0);
+    const avgMoveSec = validTimes.length
+      ? (validTimes.reduce((s, g) => s + g.avgMoveMs, 0) / validTimes.length / 1000).toFixed(1)
+      : '—';
+
+    const weakest = getWeakestArea(p);
+    const topHabit = getTopHabit(p);
+    const skillEntries = Object.entries(p.skills || {}).sort((a, b) => b[1] - a[1]);
+    const skillNames = {
+      tactics: 'Tactical Vision',
+      opening: 'Opening Instincts',
+      defense: 'Defensive Resilience',
+      endgame: 'Endgame Technique',
+      vision: 'Board Awareness',
+      accuracy: 'Move Consistency'
+    };
+    const topStrength = skillEntries.length ? (skillNames[skillEntries[0][0]] || 'Fighting Spirit') : 'Fighting Spirit';
+    const topLeak = topHabit ? `${topHabit.label}` : weakest.title;
+
+    let mentality = 'Calm Strategist';
+    let mentalityNote = 'You stay composed under pressure and look for solid plans before moving.';
+    if (fastRatePct >= 45 && totalBlunders >= 3) {
+      mentality = 'Impulsive Rusher';
+      mentalityNote = 'Your instinct is quick, but moving too fast costs you free pieces and winning chances. Pause 3 seconds every turn.';
+    } else if (wins >= 2 && totalBlunders >= 2) {
+      mentality = 'Bold Attacker';
+      mentalityNote = 'You play with fearless energy and create real pressure — tighten your defense to crush stronger opponents.';
+    } else if (avgAccuracy >= 76 && fastRatePct < 35) {
+      mentality = 'Calm Strategist';
+      mentalityNote = 'Disciplined pacing and steady decision-making. Now layer sharper calculation and forcing moves on top.';
+    } else if (totalBlunders <= 1 && n >= 2) {
+      mentality = 'Solid Grinder';
+      mentalityNote = 'You protect your pieces well and refuse to collapse easily. Practice active threats to turn equal games into wins.';
+    } else {
+      mentality = 'Tactical Fighter';
+      mentalityNote = 'You stay in the fight and keep looking for shots. Building a calm blunder-check habit will jump your rating fast.';
+    }
+
+    const plan = [
+      fastRatePct >= 35
+        ? 'Pause 3 full seconds before releasing a piece — kill rushed blunders.'
+        : 'Scan Checks, Captures & Threats (CCT) after every opponent move.',
+      topHabit
+        ? `Fix "${topHabit.label}": ${topHabit.advice}`
+        : `Sharpen ${weakest.title}: ${weakest.plan}`,
+      'Replay your Mistakes Vault and drill 1 guided opening line each day.'
+    ];
+
+    return {
+      gamesPlayed: n,
+      wins,
+      draws,
+      losses,
+      avgAccuracy,
+      estimatedElo: Math.max(400, Math.min(2400, Math.round(p.elo * 0.55 + avgPerf * 0.45))),
+      avgMoveSec,
+      fastRatePct,
+      totalBlunders,
+      mentality,
+      mentalityNote,
+      topStrength,
+      topLeak,
+      plan
+    };
+  }
+
   function resetProfile() {
     const fresh = defaultProfile();
     save(fresh);
@@ -532,6 +683,10 @@
     getDailyMissions,
     pickNextPuzzle,
     recommendedBotLevel,
+    startEvaluation,
+    dismissEvaluation,
+    recordEvaluationGame,
+    getEvaluationSummary,
     resetProfile
   };
 })(typeof window !== 'undefined' ? window : self);

@@ -1,6 +1,6 @@
 {
-  "version": "4.0.0",
-  "build": "v4-voice-coach",
-  "updatedAt": "2026-12-30T10:00:00Z",
-  "notes": "ChessCoach Pro v4.0: Realistic Human Voice Coach powered by Gemini Helium + Gemini 3.8 TTS."
+  "version": "5.0.0",
+  "build": "v5-coach-eval",
+  "updatedAt": "2026-12-30T10:30:00Z",
+  "notes": "ChessCoach Pro v5.0: 15-min 3-game evaluation, live Coach Leo/Maya (Gemini 4 Hydrogen + 3.8 TTS), Android audio unlock, no red spoiler arrows, smooth piece slides."
 }
