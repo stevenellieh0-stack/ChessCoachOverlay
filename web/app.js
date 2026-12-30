@@ -910,24 +910,8 @@
       if (res.bestMove) commitMove(res.bestMove, false);
     });
 
-    $('btnUndo').addEventListener('click', () => {
-      if (!history.length) return;
-      const steps = (tab === 'play' && settings.playerSide !== 'both' && history.length >= 2) ? 2 : 1;
-      for (let i = 0; i < steps; i++) {
-        const popped = history.pop();
-        if (popped) state = popped.stateBefore;
-      }
-      viewIndex = -1;
-      lastMove = history.length ? history[history.length - 1].move : null;
-      arrows = [];
-      selectedSq = -1;
-      updateAccuracyStats();
-      renderBoard();
-    });
-
     const syncVisionUi = () => {
       $('btnVisionToggle').classList.toggle('active', settings.vision);
-      $('btnVisionQuick').classList.toggle('active', settings.vision);
       $('toggleVision').checked = settings.vision;
     };
 
@@ -941,41 +925,7 @@
       }
     };
 
-    $('btnFlip').addEventListener('click', () => { flipped = !flipped; renderBoard(); });
     $('btnVisionToggle').addEventListener('click', toggleVisionMode);
-    $('btnVisionQuick').addEventListener('click', toggleVisionMode);
-    $('btnJumpMistake').addEventListener('click', () => {
-      if (!history.length) { runCoachScan(true); return; }
-      let worstIdx = -1;
-      let worstLoss = 0;
-      history.forEach((h, i) => {
-        if (h.grade && h.grade.loss > worstLoss) {
-          worstLoss = h.grade.loss;
-          worstIdx = i;
-        }
-      });
-      if (worstIdx >= 0 && worstLoss > 55) {
-        viewIndex = worstIdx;
-        selectedSq = -1;
-        arrows = [];
-        const entry = history[worstIdx];
-        const better = E.analyze(entry.stateBefore, 2);
-        if (better.bestMove) {
-          arrows = [{ from: better.bestMove.from, to: better.bestMove.to, color: 'rgba(129, 182, 76, 0.92)' }];
-        }
-        setCoachCard(
-          `${entry.grade.code} ${entry.grade.label}`,
-          `Review ${entry.san}`,
-          `Better was ${better.tip.san || 'another move'}. ${better.tip.hint}`,
-          entry.grade.cls
-        );
-        renderBoard();
-      } else {
-        setCoachCard('★ Clean Game', 'No major mistakes yet!', 'Great vision! Keep pressing or run a hint for the next idea.', 'grade-best');
-        runCoachScan(true);
-      }
-    });
-    $('btnReset').addEventListener('click', () => (tab === 'puzzles' ? loadPuzzle(puzzleIdx) : resetGame()));
     $('btnNewGameTop').addEventListener('click', () => (tab === 'puzzles' ? loadPuzzle(puzzleIdx + 1) : resetGame()));
 
     $('btnPuzzleHint').addEventListener('click', () => {
