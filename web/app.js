@@ -905,6 +905,146 @@
     return { bestSan, bestPlain, why, sentence, pv: beforeRes.pv || [bestUci] };
   }
 
+  // Proactive BEFORE-YOU-MOVE coach: guides a beginner's thinking BEFORE they touch a piece!
+  function buildBeforeMoveGuide(curState, plyCount, lastAiSan = '', threatObj = null) {
+    const color = curState.turn;
+    const pWord = { q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' };
+    const aiTxt = lastAiSan ? humanizeChessText(lastAiSan) : '';
+    const inCheck = E.isInCheck(curState, color);
+
+    if (inCheck) {
+      return {
+        badge: '⚠ Check',
+        title: 'Save your king first!',
+        text: `Your king is in check${aiTxt ? ` after ${aiTxt}` : ''}. Before anything else: take the attacker, block the line, or step your king to safety.`,
+        cls: 'grade-blunder',
+        alert: true,
+        urgent: true,
+        quality: 'check'
+      };
+    }
+
+    if (plyCount === 0 && color === 'w') {
+      return {
+        badge: 'Your Plan',
+        title: 'Before you move: own the center',
+        text: 'Start with a middle pawn — e4 or d4. It fights for the center and opens paths for your queen and bishop right away.',
+        cls: 'grade-book',
+        alert: false,
+        urgent: true,
+        quality: 'plan'
+      };
+    }
+
+    const hangingYours = E.hangingPieces(curState, color)
+      .filter((h) => h.piece !== 'p' || h.severity >= 100)
+      .sort((a, b) => b.severity - a.severity);
+    if (hangingYours.length) {
+      const h = hangingYours[0];
+      return {
+        badge: '⚠ Watch Out',
+        title: `Your ${pWord[h.piece] || 'piece'} on ${h.name} is exposed`,
+        text: `Before you move: ${aiTxt ? `after ${aiTxt}, ` : ''}your ${pWord[h.piece] || 'piece'} on ${h.name} is undefended. Save it, defend it, or trade it!`,
+        cls: 'grade-mistake',
+        alert: true,
+        urgent: true,
+        quality: 'mistake'
+      };
+    }
+
+    const enemyColor = color === 'w' ? 'b' : 'w';
+    const hangingEnemy = E.hangingPieces(curState, enemyColor)
+      .filter((h) => h.piece !== 'p' && h.severity >= 280)
+      .sort((a, b) => b.severity - a.severity);
+    if (hangingEnemy.length) {
+      const h = hangingEnemy[0];
+      return {
+        badge: '💡 Spot It',
+        title: 'Look for a free capture!',
+        text: `Before you move: check their ${pWord[h.piece] || 'piece'} on ${h.name}. Is it really defended?`,
+        cls: 'grade-great',
+        alert: false,
+        urgent: true,
+        quality: 'plan'
+      };
+    }
+
+    if (threatObj && threatObj.label) {
+      return {
+        badge: '💡 Before You Move',
+        title: 'Read the threat first',
+        text: `${aiTxt ? `After ${aiTxt}, ` : ''}watch what they're aiming at: ${humanizeChessText(threatObj.label)}. Scan before you touch a piece.`,
+        cls: 'grade-inacc',
+        alert: false,
+        urgent: true,
+        quality: 'plan'
+      };
+    }
+
+    const moveNum = Math.floor(plyCount / 2) + 1;
+    if (plyCount <= 14) {
+      const homeRank = color === 'w' ? 7 : 0;
+      const sleepingMinors = [];
+      [1, 6, 2, 5].forEach((f) => {
+        const p = curState.board[homeRank * 8 + f];
+        if (p && p.color === color && (p.type === 'n' || p.type === 'b')) {
+          sleepingMinors.push(`${pWord[p.type]} on ${'abcdefgh'[f]}${color === 'w' ? 1 : 8}`);
+        }
+      });
+      const kingHome = color === 'w' ? 60 : 4;
+      const kingOnHome = curState.board[kingHome]?.type === 'k' && curState.board[kingHome]?.color === color;
+
+      if (moveNum === 1 && color === 'b') {
+        return {
+          badge: 'Your Plan',
+          title: 'Fight back in the center',
+          text: `${aiTxt ? `Opponent opened ${aiTxt}. ` : ''}Before you move: challenge the middle right away with your e- or d-pawn, or bring out a knight.`,
+          cls: 'grade-book',
+          alert: false,
+          urgent: true,
+          quality: 'plan'
+        };
+      }
+      if (sleepingMinors.length > 0) {
+        return {
+          badge: 'Before You Move',
+          title: 'Wake up your pieces',
+          text: `${aiTxt ? `Opponent played ${aiTxt}. ` : ''}Before you move: bring out your ${sleepingMinors[0]} toward the center instead of pushing side pawns.`,
+          cls: 'grade-book',
+          alert: false,
+          urgent: moveNum <= 5,
+          quality: 'plan'
+        };
+      }
+      if (kingOnHome) {
+        return {
+          badge: 'Before You Move',
+          title: 'Protect your king next',
+          text: `${aiTxt ? `Opponent played ${aiTxt}. ` : ''}Your knights and bishops are active — look at castling soon to tuck your king behind pawns.`,
+          cls: 'grade-book',
+          alert: false,
+          urgent: true,
+          quality: 'plan'
+        };
+      }
+    }
+
+    const tips = [
+      'Before you move: scan Checks, Captures, and Threats in 2 seconds.',
+      'Before you move: ask which of your pieces is doing the least, and improve it.',
+      'Before you move: check if any of your pieces are undefended right now.'
+    ];
+    return {
+      badge: 'Think First',
+      title: aiTxt ? `Opponent played ${aiTxt}` : 'Your turn — scan first',
+      text: tips[plyCount % tips.length],
+      cls: '',
+      alert: false,
+      urgent: false,
+      quality: 'plan'
+    };
+  }
+
   // Catch classic beginner opening mistakes even before the opponent punishes them
   function detectOpeningPrincipleMistake(beforeState, move, san, hist) {
     if (tab !== 'play' || hist.length > 12) return null;
@@ -1364,12 +1504,13 @@
           const autoVoice = window.VoiceCoach?.hasKey() && window.VoiceCoach.getPrefs().autoSpeak;
           const liveOn = !!window.LiveVoice?.isConnected?.();
           if ((autoVoice || liveOn) && !gameEnded) {
-            const sharpRushed = moveTimeMs > 0 && moveTimeMs < 2200 && plyCount >= 6 && res.grade.loss >= 140;
-            const severePrinciple = !!(principle && principle.severe);
-            const isTrueDanger = res.grade.cls === 'grade-blunder' || res.grade.loss >= 180 || severePrinciple || check || sharpRushed;
-            if (isTrueDanger) {
-              const moveQuality = (res.grade.cls === 'grade-blunder' || severePrinciple) ? 'blunder'
-                : res.grade.cls === 'grade-mistake' ? 'mistake' : 'good';
+            const sharpRushed = moveTimeMs > 0 && moveTimeMs < 2200 && plyCount >= 6 && res.grade.loss >= 100;
+            const shouldSpeakMove = cardAlert || !!principle || isGreat || res.grade.loss >= 110 || check || sharpRushed || isCastle;
+            if (shouldSpeakMove) {
+              const moveQuality = (res.grade.cls === 'grade-blunder' || (principle && principle.severe)) ? 'blunder'
+                : (cardAlert || principle) ? 'mistake'
+                  : res.grade.cls === 'grade-brilliant' ? 'brilliant'
+                    : res.grade.cls === 'grade-great' ? 'great' : 'good';
               runVoiceCoach('moveComment', text, true, '', {
                 lastMoveSan: san,
                 moveQuality,
@@ -1418,53 +1559,23 @@
             renderArrows();
           }
 
-          // Read the board in plain English for a total beginner (NO red spoiler arrows!)
+          // Proactive BEFORE-YOU-MOVE guide right when it becomes the player's turn (NO red spoiler arrows!)
           const aiCheck = E.isInCheck(state, state.turn);
-          const aiHumanSan = humanizeChessText(aiSan);
-          const pWord = { q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' };
-          const hangingYours = E.hangingPieces(state, state.turn).filter((h) => h.piece !== 'p' || h.severity >= 100);
-          const topHanging = hangingYours.sort((a, b) => b.severity - a.severity)[0] || null;
           const aiPly = history.length;
+          const guide = buildBeforeMoveGuide(state, aiPly, aiSan, currentThreat);
 
-          let oppLesson = '';
-          let oppBadge = 'Read the Board';
-          let oppTitle = `Opponent played ${aiHumanSan}`;
-          let oppCls = '';
-          let oppAlert = false;
-
-          if (aiCheck) {
-            oppLesson = `Check! Your king is attacked by ${aiHumanSan}. Save it now: capture the attacker, block the line, or step your king to safety.`;
-            oppBadge = '⚠ Check';
-            oppCls = 'grade-blunder';
-            oppAlert = true;
-          } else if (topHanging) {
-            oppLesson = `Watch out — after ${aiHumanSan}, your ${pWord[topHanging.piece] || 'piece'} on ${topHanging.name} is undefended. Save it, defend it, or trade it!`;
-            oppBadge = '⚠ Undefended';
-            oppCls = 'grade-mistake';
-            oppAlert = true;
-          } else if (currentThreat) {
-            oppLesson = `After ${aiHumanSan}, watch what they're aiming at: ${humanizeChessText(currentThreat.label)}. Pause 2 seconds and scan before you move.`;
-            oppBadge = '💡 Watch Out';
-            oppCls = 'grade-inacc';
-          } else if (aiCap) {
-            oppLesson = `Opponent captured on ${E.sqName(mv.to)} (${aiHumanSan}). Check if you can recapture safely — or if there's an even stronger move.`;
-          } else if (aiPly <= 10) {
-            oppLesson = `Opponent played ${aiHumanSan}. Golden rule: fight for the middle squares, bring out your knights and bishops, and castle early.`;
-          }
-
-          if (tab === 'play' && (!playerCommentUrgent || aiCheck) && oppLesson) {
-            setCoachCard(oppBadge, oppTitle, oppLesson, oppCls, oppAlert);
+          if (tab === 'play' && (!playerCommentUrgent || aiCheck) && guide) {
+            setCoachCard(guide.badge, guide.title, guide.text, guide.cls, guide.alert);
           }
 
           const autoVoice = window.VoiceCoach?.hasKey() && window.VoiceCoach.getPrefs().autoSpeak;
-          if (tab === 'play' && autoVoice && !playerCommentUrgent) {
+          if (tab === 'play' && autoVoice && (!playerCommentUrgent || aiCheck)) {
             const voiceBusy = window.VoiceCoach.isSpeaking() || window.VoiceCoach.getPhase() === 'thinking';
-            const majorHanging = topHanging && topHanging.severity >= 320;
-            const interestingAi = aiCheck || !!majorHanging;
-            if (!voiceBusy && interestingAi && oppLesson) {
-              runVoiceCoach('opponentMove', oppLesson, true, '', {
+            const shouldSpeakBeforeMove = guide && (guide.urgent || aiCheck || aiCap || aiPly <= 12);
+            if (!voiceBusy && shouldSpeakBeforeMove) {
+              runVoiceCoach('opponentMove', guide.text, true, '', {
                 lastMoveSan: aiSan,
-                moveQuality: aiCheck ? 'check' : 'mistake'
+                moveQuality: guide.quality
               });
             }
           }
@@ -1834,11 +1945,16 @@
     const isEval = tab === 'play' && p.evaluation && p.evaluation.active;
     const evalCfg = isEval ? B.getEvalGameConfig(p) : null;
     if (isEval && evalCfg) {
-      setCoachCard(`Eval ${evalCfg.gameNum}/3`, `${evalCfg.short} • ${evalCfg.timerLabel}`, `I picked ${evalCfg.side === 'b' ? 'Black' : 'White'} and this clock so I can read your real game.`);
+      const startGuide = evalCfg.side === 'w'
+        ? 'Before you move: grab the center first! Start with e4 or d4 to open your queen and bishop right away.'
+        : 'I play first as White. Stay calm, watch the center, and fight back with your e- or d-pawn.';
+      setCoachCard(`Eval ${evalCfg.gameNum}/3`, `${evalCfg.short} • ${evalCfg.timerLabel}`, startGuide, 'grade-book');
     } else if (opts.session) {
-      setCoachCard(getCoachName(), opts.session.title, opts.session.subtitle);
+      const startTip = settings.playerSide === 'w' ? ' Before you move: start with e4 or d4 to claim the center!' : '';
+      setCoachCard(getCoachName(), opts.session.title, `${opts.session.subtitle}${startTip}`, 'grade-book');
     } else {
-      setCoachCard(getCoachName(), 'Ready When You Are', 'Play your best — I track your speed, habits, and mentality live.');
+      const startGuide = buildBeforeMoveGuide(state, 0);
+      setCoachCard(startGuide.badge, startGuide.title, startGuide.text, startGuide.cls);
     }
     renderBoard();
 
@@ -3211,7 +3327,12 @@
       const pill = $('btnHeaderVoiceState');
       if (pill) {
         pill.classList.add('error');
-        $('headerVoiceLabel').textContent = (err?.isCooldown || err?.status === 429) ? 'Quota pause' : 'Voice err';
+        const waitSec = VC?.getQuotaWaitSec?.() || 0;
+        const isQuota = err?.isCooldown || err?.status === 429;
+        const isKeyErr = err?.status === 401 || err?.status === 403;
+        $('headerVoiceLabel').textContent = isQuota
+          ? (waitSec > 0 ? `Quota ${waitSec}s` : 'Quota hit')
+          : isKeyErr ? 'Key error' : 'Voice err';
       }
       // If a beginner asks a question while voice/quota is paused, STILL teach them instantly from the local engine!
       if (!isAuto && (mode === 'chat' || mode === 'think' || mode === 'opening' || mode === 'explain')) {
@@ -3250,8 +3371,8 @@
     const session = B.pickNextSession(bootProfile, '');
     const personaName = getCoachName();
     const directWelcome = session.evalGameNum
-      ? `Hey, I'm ${personaName}. Welcome to evaluation game ${session.evalGameNum} of three. I picked your side and a ten-minute clock so you can play calm and show me your real game. Make your first move whenever you're ready.`
-      : `Hey, I'm ${personaName}. Take a breath, stay focused, and let's play smart chess together.`;
+      ? `Hey, I'm ${personaName}. Welcome to game ${session.evalGameNum} of three. Take a breath, play calm, and start by controlling the center with e4 or d4.`
+      : `Hey, I'm ${personaName}. Before you move, remember: center first, knights and bishops out, then castle.`;
 
     if (VC?.hasKey() && VC.getPrefs().autoSpeak) {
       if (tagline) tagline.textContent = `${personaName} is warming up his voice...`;

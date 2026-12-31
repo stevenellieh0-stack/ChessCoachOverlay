@@ -1,6 +1,6 @@
 {
-  "version": "17.0.0",
-  "build": "v17-ultimate",
-  "updatedAt": "2026-12-30T21:35:00Z",
-  "notes": "ChessCoach Pro v17.0 Ultimate: Deeper Stockfish 19 analysis & SF19 consequence lines, pulsing gold hint ring, SM-2 Vault sync, clickable two-tone eval graph, full history replay/voice, live-voice quota sync, castling milestones, and mid-game auto-update snapshot."
+  "version": "18.0.0",
+  "build": "v18-before-move-coach",
+  "updatedAt": "2026-12-31T07:20:00Z",
+  "notes": "ChessCoach Pro v18.0: Proactive BEFORE-YOU-MOVE coaching on every turn (Turn 1 center plan, sleeping pieces, threats, free captures, castling) with restored auto-voice and honest quota/key status pill."
 }
