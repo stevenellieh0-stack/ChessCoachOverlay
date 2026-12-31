@@ -419,11 +419,16 @@
     showLineTimer = setInterval(advance, 950);
   }
 
-  function setShowLineBar(fen, uciLine, modeLabel = 'See Why') {
+  function setShowLineBar(fen, uciLine, modeLabel = 'See Why', onTryBetter = null) {
     const bar = $('showLineBar');
+    const tryBtn = $('btnTryBetterMove');
     if (!uciLine || !uciLine.length) {
       bar.classList.add('hidden');
       $('btnShowLine').onclick = null;
+      if (tryBtn) {
+        tryBtn.classList.add('hidden');
+        tryBtn.onclick = null;
+      }
       return;
     }
     const sanLine = E.pvToSanLine(E.parseFen(fen), uciLine.slice(0, 3)).map((s) => humanizeChessText(s)).join(' → ');
@@ -432,6 +437,27 @@
     $('showLinePreview').textContent = sanLine;
     bar.classList.remove('hidden');
     $('btnShowLine').onclick = () => playShowLine(fen, uciLine);
+    if (tryBtn) {
+      if (typeof onTryBetter === 'function') {
+        tryBtn.classList.remove('hidden');
+        tryBtn.onclick = onTryBetter;
+      } else {
+        tryBtn.classList.add('hidden');
+        tryBtn.onclick = null;
+      }
+    }
+  }
+
+  function showTeachingArrowFromUci(uci, color = 'rgba(129, 182, 76, 0.94)') {
+    if (!uci || uci.length < 4) return;
+    const files = 'abcdefgh';
+    const fc = files.indexOf(uci[0]);
+    const fr = 8 - parseInt(uci[1], 10);
+    const tc = files.indexOf(uci[2]);
+    const tr = 8 - parseInt(uci[3], 10);
+    if (fc < 0 || tc < 0 || fr < 0 || fr > 7 || tr < 0 || tr > 7) return;
+    arrows = [{ from: fr * 8 + fc, to: tr * 8 + tc, color }];
+    renderArrows();
   }
 
   // Clocks & think timing
@@ -1432,7 +1458,7 @@
     lastMove = move;
     arriveSq = doSlide ? -1 : move.to;
     selectedSq = -1;
-    arrows = [];
+    if (!isBot) arrows = [];
     currentThreat = null;
     turnStartTs = Date.now();
 
@@ -1575,12 +1601,44 @@
           if (res.grade.cls === 'grade-brilliant') playSound('brilliant');
           setCoachCard(cardBadge, cardTitle, text, cardCls, cardAlert);
 
-          // Always give beginners a 1-tap animated green arrow showing the BETTER move on any mistake or principle slip
+          // Always draw the green teaching arrow on the board AND give 1-tap Try Good Move on any mistake or principle slip
           if (bestLesson && bestLesson.pv?.length && (res.grade.loss >= 55 || principle)) {
-            setShowLineBar(beforeFen, bestLesson.pv, 'Better Move');
+            const goodUci = bestLesson.pv[0];
+            showTeachingArrowFromUci(goodUci);
+            const canRetry = tab === 'play' && !gameEnded && (res.grade.loss >= 75 || !!principle) && history.length >= 1;
+            const retryFn = canRetry ? () => {
+              // Step back ONLY the wrong move (+ AI reply if it already fired) to let the student play the good move
+              stopShowLine();
+              while (history.length > 0) {
+                const last = history.pop();
+                if (last && last.isPlayerMove) break;
+              }
+              gameEpoch += 1;
+              playerEvalSeq += 1;
+              botThinking = false;
+              gameEnded = false;
+              state = E.parseFen(beforeFen);
+              viewIndex = -1;
+              lastMove = history.length ? { from: history[history.length - 1].from, to: history[history.length - 1].to } : null;
+              selectedSq = -1;
+              showTeachingArrowFromUci(goodUci);
+              setShowLineBar('', []);
+              const retryMsg = `Try this instead: ${bestLesson.sentence}`;
+              setCoachCard('Try Good Move', `Play ${bestLesson.bestPlain}`, retryMsg, 'grade-best', false);
+              renderBoard();
+              if (window.VoiceCoach?.getPrefs?.().autoSpeak !== false) {
+                runVoiceCoach('moveComment', retryMsg, true, '', {
+                  lastMoveSan: san,
+                  moveQuality: 'mistake'
+                });
+              }
+            } : null;
+            setShowLineBar(beforeFen, bestLesson.pv, 'Better Move', retryFn);
           } else if (res.consequence?.replyLine?.length && res.grade.loss >= 60) {
             setShowLineBar(afterFen, res.consequence.replyLine, 'See Why');
           } else {
+            arrows = [];
+            renderArrows();
             setShowLineBar('', []);
           }
 
@@ -1655,6 +1713,8 @@
           const guide = buildBeforeMoveGuide(state, aiPly, aiSan, currentThreat);
 
           if (tab === 'play' && (!playerCommentUrgent || aiCheck) && guide) {
+            arrows = [];
+            renderArrows();
             setShowLineBar('', []);
             setCoachCard(guide.badge, guide.title, guide.text, guide.cls, guide.alert);
           }
@@ -2036,15 +2096,18 @@
     const evalCfg = isEval ? B.getEvalGameConfig(p) : null;
     if (isEval && evalCfg) {
       const startGuide = evalCfg.side === 'w'
-        ? 'Before you move: grab the center first! Start with e4 or d4 to open your queen and bishop right away.'
+        ? "We're White, so we start! Take the center first — push your king's pawn from e2 to e4 (green arrow) to open lines for your queen and bishop."
         : 'I play first as White. Stay calm, watch the center, and fight back with your e- or d-pawn.';
       setCoachCard(`Eval ${evalCfg.gameNum}/3`, `${evalCfg.short} • ${evalCfg.timerLabel}`, startGuide, 'grade-book');
+      if (evalCfg.side === 'w') showTeachingArrowFromUci('e2e4');
     } else if (opts.session) {
-      const startTip = settings.playerSide === 'w' ? ' Before you move: start with e4 or d4 to claim the center!' : '';
+      const startTip = settings.playerSide === 'w' ? " We're White — push e2 to e4 (green arrow) to take the center first!" : '';
       setCoachCard(getCoachName(), opts.session.title, `${opts.session.subtitle}${startTip}`, 'grade-book');
+      if (settings.playerSide === 'w') showTeachingArrowFromUci('e2e4');
     } else {
       const startGuide = buildBeforeMoveGuide(state, 0);
       setCoachCard(startGuide.badge, startGuide.title, startGuide.text, startGuide.cls);
+      if (settings.playerSide === 'w' && history.length === 0) showTeachingArrowFromUci('e2e4');
     }
     renderBoard();
 
@@ -3551,13 +3614,13 @@
   syncNavUi();
   renderBoard();
 
-  // One-time v20 migration: turn off robotic phone TTS fallback while preserving API key
+  // One-time v21 migration: ensure always-on voice fallback (Gemini 3.8 TTS always tries first with zero 30s lockout)
   try {
-    if (!localStorage.getItem('chesscoach_v20_kill_robot')) {
-      localStorage.setItem('chesscoach_v20_kill_robot', '1');
+    if (!localStorage.getItem('chesscoach_v21_always_voice')) {
+      localStorage.setItem('chesscoach_v21_always_voice', '1');
       if (window.VoiceCoach) {
         const p = window.VoiceCoach.getPrefs();
-        window.VoiceCoach.savePrefs({ ...p, allowBackupVoice: false });
+        window.VoiceCoach.savePrefs({ ...p, allowBackupVoice: true, autoSpeak: true });
       }
     }
   } catch (_) {}

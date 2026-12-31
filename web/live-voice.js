@@ -283,16 +283,16 @@ Rules:
         clearPlaybackQueue();
         const reasonStr = String(ev.reason || '');
         const hitQuota = /quota|rate limit|resource_exhausted|429/i.test(reasonStr) || ev.code === 1011;
-        if (hitQuota) VC?.tripQuotaCooldown?.(30);
+        if (hitQuota) VC?.tripQuotaCooldown?.(2);
         if (!settled) {
           settled = true;
           const msg = hitQuota
-            ? 'Gemini Live quota reached — pausing voice 30s. Text & Stockfish 19 stay active!'
+            ? 'Gemini Live quota hit — retrying with Coach Voice right away.'
             : `Live voice closed (${ev.code}).`;
           emit('error', { message: msg });
           reject(new Error(msg));
         } else if (wasLive) {
-          emit(hitQuota ? 'error' : 'off', hitQuota ? { message: 'Live quota hit — paused 30s.' } : {});
+          emit(hitQuota ? 'error' : 'off', hitQuota ? { message: 'Live quota hit — switching to Coach Voice.' } : {});
         }
       };
     });

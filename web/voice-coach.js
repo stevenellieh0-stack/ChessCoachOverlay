@@ -39,7 +39,7 @@
     persona: 'mentor',
     studioQuality: false, // false = gemini-3.8-flash-lite-tts (fast), true = gemini-3.8-flash-tts (studio)
     autoSpeak: true,
-    allowBackupVoice: false,
+    allowBackupVoice: true,
     customVoiceId: ''
   };
 
@@ -277,7 +277,7 @@
           detail = errJson?.error?.message || detail;
         } catch (_) {}
         if (res.status === 429 || /quota|rate limit|RESOURCE_EXHAUSTED/i.test(detail)) {
-          quotaCooldownUntil = Date.now() + 30000;
+          quotaCooldownUntil = Date.now() + 2000;
         }
         const err = new Error(friendlyHttpError(res.status, detail));
         err.status = res.status;
@@ -378,8 +378,8 @@ Live Context:
       } catch (err) {
         lastErr = err;
         if (err?.name === 'AbortError' && signal?.aborted) throw err;
-        if (err?.isCooldown || err?.status === 429) throw err;
         if (i < TEXT_MODELS.length - 1) {
+          quotaCooldownUntil = 0; // Let sibling model try immediately
           continue;
         }
         throw err;
@@ -440,8 +440,8 @@ Live Context:
       } catch (err) {
         lastErr = err;
         if (err?.name === 'AbortError') throw err;
-        if (err?.isCooldown || err?.status === 429) throw err;
-        if (i < models.length - 1 && (err.status === 400 || err.status === 404 || err.status >= 500)) {
+        if (i < models.length - 1 && (err.status === 400 || err.status === 404 || err.status === 429 || err.status >= 500)) {
+          quotaCooldownUntil = 0; // Let sibling TTS model try immediately
           continue;
         }
         throw err;
@@ -485,15 +485,23 @@ Live Context:
       const voices = window.speechSynthesis.getVoices?.() || [];
       const persona = getPersona();
       const wantFemale = persona.id === 'sharp';
-      const preferred = voices.find((v) =>
-        /en[-_]/i.test(v.lang) && /google/i.test(v.name) &&
-        (wantFemale ? /female|us english|uk english female/i.test(v.name) : /male|us english|uk english male/i.test(v.name))
-      ) || voices.find((v) => /en[-_]/i.test(v.lang) && /google|natural|enhanced|neural/i.test(v.name))
-        || voices.find((v) => /^en/i.test(v.lang));
+      const engVoices = voices.filter((v) => /^en([-_]|$)/i.test(v.lang) && !/espeak|robot|compact|eloquence/i.test(v.name));
+      const pool = engVoices.length ? engVoices : voices.filter((v) => /^en/i.test(v.lang));
+      const scoreVoice = (v) => {
+        let s = 0;
+        const n = v.name || '';
+        if (/natural|neural|wavenet|studio|enhanced|premium/i.test(n)) s += 50;
+        if (/google/i.test(n)) s += 30;
+        if (/online|cloud/i.test(n)) s += 20;
+        if (/en[-_]us|en[-_]gb/i.test(v.lang)) s += 10;
+        if (wantFemale ? /female|aria|jenny|samantha|victoria|ava|emma|libby/i.test(n) : /male|guy|ryan|daniel|arthur|andrew|brian|george/i.test(n)) s += 15;
+        return s;
+      };
+      const preferred = pool.sort((a, b) => scoreVoice(b) - scoreVoice(a))[0] || null;
       if (preferred) utt.voice = preferred;
       utt.lang = preferred?.lang || 'en-US';
-      utt.rate = wantFemale ? 1.04 : 0.97;
-      utt.pitch = wantFemale ? 1.05 : 0.95;
+      utt.rate = wantFemale ? 1.0 : 0.94;
+      utt.pitch = wantFemale ? 1.02 : 0.96;
       const done = () => {
         if (backupSafetyTimer) { clearTimeout(backupSafetyTimer); backupSafetyTimer = null; }
         emitState(false, 'idle');
@@ -741,7 +749,7 @@ Live Context:
     }
   }
 
-  function tripQuotaCooldown(sec = 30) {
+  function tripQuotaCooldown(sec = 2) {
     quotaCooldownUntil = Math.max(quotaCooldownUntil, Date.now() + sec * 1000);
   }
 
