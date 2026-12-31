@@ -39,6 +39,7 @@
     persona: 'mentor',
     studioQuality: false, // false = gemini-3.8-flash-lite-tts (fast), true = gemini-3.8-flash-tts (studio)
     autoSpeak: true,
+    allowBackupVoice: true,
     customVoiceId: ''
   };
 
@@ -172,6 +173,11 @@
         fallbackAudioEl.currentTime = 0;
       } catch (_) {}
     }
+    try {
+      if (typeof window !== 'undefined' && window.speechSynthesis) {
+        window.speechSynthesis.cancel();
+      }
+    } catch (_) {}
     emitState(false, 'idle');
   }
 
@@ -440,9 +446,63 @@ Live Context:
     throw lastErr || new Error('Could not synthesize human voice.');
   }
 
+  let lastBlobUrl = null;
+
+  function decodePcm16ToAudioBuffer(ctx, arrayBuf, mime) {
+    const rateMatch = String(mime || '').match(/rate=(\d+)/i);
+    const sampleRate = rateMatch ? parseInt(rateMatch[1], 10) : 24000;
+    const sampleCount = Math.floor(arrayBuf.byteLength / 2);
+    if (sampleCount <= 0) return null;
+    const view = new DataView(arrayBuf);
+    const audioBuf = ctx.createBuffer(1, sampleCount, sampleRate);
+    const ch = audioBuf.getChannelData(0);
+    for (let i = 0; i < sampleCount; i++) {
+      ch[i] = view.getInt16(i * 2, true) / 32768;
+    }
+    return audioBuf;
+  }
+
+  function speakBackupVoice(rawText) {
+    if (typeof window === 'undefined' || !window.speechSynthesis || typeof SpeechSynthesisUtterance === 'undefined') {
+      return false;
+    }
+    const clean = sanitizeForSpeech(rawText).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!clean) return false;
+    try {
+      const prefs = getPrefs();
+      if (prefs.allowBackupVoice === false) return false;
+      window.speechSynthesis.cancel();
+      const utt = new SpeechSynthesisUtterance(clean);
+      const voices = window.speechSynthesis.getVoices?.() || [];
+      const persona = getPersona();
+      const wantFemale = persona.id === 'sharp';
+      const preferred = voices.find((v) =>
+        /en[-_]/i.test(v.lang) && /google/i.test(v.name) &&
+        (wantFemale ? /female|us english|uk english female/i.test(v.name) : /male|us english|uk english male/i.test(v.name))
+      ) || voices.find((v) => /en[-_]/i.test(v.lang) && /google|natural|enhanced|neural/i.test(v.name))
+        || voices.find((v) => /^en/i.test(v.lang));
+      if (preferred) utt.voice = preferred;
+      utt.lang = preferred?.lang || 'en-US';
+      utt.rate = wantFemale ? 1.04 : 0.97;
+      utt.pitch = wantFemale ? 1.05 : 0.95;
+      utt.onstart = () => emitState(true, 'speaking');
+      utt.onend = () => emitState(false, 'idle');
+      utt.onerror = () => emitState(false, 'idle');
+      emitState(true, 'speaking');
+      window.speechSynthesis.speak(utt);
+      return true;
+    } catch (_) {
+      emitState(false, 'idle');
+      return false;
+    }
+  }
+
   async function playAudioPayload(audioPayload, reqId) {
     if (reqId !== activeReqId) return false;
     stopAudio(false);
+
+    const mime = String(audioPayload.mime || 'audio/wav');
+    const isRawPcm = /audio\/(l16|pcm)/i.test(mime);
 
     // Preferred path for Android Chrome: Web Audio API decoded AudioBuffer
     const ctx = getAudioCtx();
@@ -451,14 +511,16 @@ Live Context:
         if (ctx.state === 'suspended') {
           await ctx.resume().catch(() => {});
         }
-        // If browser still holds AudioContext suspended (no gesture yet), queue it for the next tap!
         if (ctx.state === 'suspended' && !unlocked) {
           pendingAutoItem = { payload: audioPayload };
           emitState(false, 'queued');
           return false;
         }
         const buf = base64ToArrayBuffer(audioPayload.data);
-        const audioBuf = await ctx.decodeAudioData(buf);
+        const audioBuf = isRawPcm
+          ? decodePcm16ToAudioBuffer(ctx, buf, mime)
+          : await ctx.decodeAudioData(buf);
+        if (!audioBuf) throw new Error('Empty decoded audio buffer');
         if (reqId !== activeReqId) return false;
 
         const source = ctx.createBufferSource();
@@ -475,15 +537,20 @@ Live Context:
         source.start(0);
         return true;
       } catch (_) {
-        // Fall through to single reused HTMLAudioElement fallback
+        // Fall through to Blob URL HTMLAudioElement fallback
       }
     }
 
     if (reqId !== activeReqId) return false;
     try {
-      const dataUrl = `data:${audioPayload.mime || 'audio/wav'};base64,${audioPayload.data}`;
+      const buf = base64ToArrayBuffer(audioPayload.data);
+      const blob = new Blob([buf], { type: isRawPcm ? 'audio/wav' : mime });
+      if (lastBlobUrl) {
+        try { URL.revokeObjectURL(lastBlobUrl); } catch (_) {}
+      }
+      lastBlobUrl = URL.createObjectURL(blob);
       if (!fallbackAudioEl) fallbackAudioEl = new Audio();
-      fallbackAudioEl.src = dataUrl;
+      fallbackAudioEl.src = lastBlobUrl;
       emitState(true, 'speaking');
       fallbackAudioEl.onended = () => emitState(false, 'idle');
       fallbackAudioEl.onerror = () => emitState(false, 'idle');
@@ -692,6 +759,7 @@ Live Context:
     speakText,
     generateAndSpeak,
     coachSpeak,
+    speakBackupVoice,
     testVoiceSample
   };
 })(typeof window !== 'undefined' ? window : self);

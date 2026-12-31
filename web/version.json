@@ -1,6 +1,6 @@
 {
-  "version": "18.1.0",
-  "build": "v18.1-unfreeze-touch",
-  "updatedAt": "2026-12-31T07:37:00Z",
-  "notes": "ChessCoach Pro v18.1: Fixes mobile board freeze when reloading on Black/AI turn, adds touch-action: none and pointercancel cleanup for smooth Android touch/drag, and auto-kicks AI if waiting."
+  "version": "18.2.0",
+  "build": "v18.2-unstoppable-voice",
+  "updatedAt": "2026-12-31T07:52:00Z",
+  "notes": "ChessCoach Pro v18.2: Raw PCM + Android Blob URL audio fixes, seamless device backup voice fallback when Gemini key is missing or hits 429 quota, and honest top-bar voice pill."
 }

@@ -1540,7 +1540,7 @@
 
           // 3-Moment Quota-Smart Voice Policy:
           // Live play speaks ONLY on true danger (blunder, severe king exposure, check) — written card + SF19 arrow ALWAYS update!
-          const autoVoice = window.VoiceCoach?.hasKey() && window.VoiceCoach.getPrefs().autoSpeak;
+          const autoVoice = !!window.VoiceCoach && window.VoiceCoach.getPrefs().autoSpeak !== false;
           const liveOn = !!window.LiveVoice?.isConnected?.();
           if ((autoVoice || liveOn) && !gameEnded) {
             const sharpRushed = moveTimeMs > 0 && moveTimeMs < 2200 && plyCount >= 6 && res.grade.loss >= 100;
@@ -1607,7 +1607,7 @@
             setCoachCard(guide.badge, guide.title, guide.text, guide.cls, guide.alert);
           }
 
-          const autoVoice = window.VoiceCoach?.hasKey() && window.VoiceCoach.getPrefs().autoSpeak;
+          const autoVoice = !!window.VoiceCoach && window.VoiceCoach.getPrefs().autoSpeak !== false;
           if (tab === 'play' && autoVoice && (!playerCommentUrgent || aiCheck)) {
             const voiceBusy = window.VoiceCoach.isSpeaking() || window.VoiceCoach.getPhase() === 'thinking';
             const shouldSpeakBeforeMove = guide && (guide.urgent || aiCheck || aiCap || aiPly <= 12);
@@ -3155,12 +3155,17 @@
       window.VoiceCoach?.unlockAudio?.();
       if (!VC) return;
       if (VC.isSpeaking()) { VC.stopAudio(); return; }
-      if (!VC.hasKey()) { openVoiceModal(); return; }
       const txt = `${$('coachTitle').textContent}. ${$('coachText').textContent}`;
+      if (!VC.hasKey()) {
+        if (!VC.speakBackupVoice?.(txt)) openVoiceModal();
+        return;
+      }
       try {
         await VC.speakText(txt);
       } catch (err) {
-        setCoachCard('Voice Error', 'Could not play voice', err.message, 'grade-inacc', true);
+        if (!VC.speakBackupVoice?.(txt)) {
+          setCoachCard('Voice Error', 'Could not play voice', err.message, 'grade-inacc', true);
+        }
       }
     });
 
@@ -3252,9 +3257,18 @@
           if (lesson) {
             setCoachCard('Coach Idea', lesson.bestPlain, lesson.sentence, 'grade-best', false);
             setShowLineBar(E.toFen(sLocal), lesson.pv, 'Best Move');
+            VC.speakBackupVoice?.(lesson.sentence);
             return lesson.sentence;
           }
         } catch (_) {}
+      }
+      if (isAuto && VC.getPrefs().autoSpeak !== false) {
+        const spokenTxt = alertText || $('coachText').textContent;
+        if (VC.speakBackupVoice?.(spokenTxt)) {
+          const pillEl = $('btnHeaderVoiceState');
+          if (pillEl) $('headerVoiceLabel').textContent = 'Backup voice';
+          return spokenTxt;
+        }
       }
       if (!isAuto) {
         $('voiceModalFeedback').textContent = 'Connect your free Gemini key once inside the app (never share it in chat!)';
@@ -3364,14 +3378,16 @@
     } catch (err) {
       const now = Date.now();
       const pill = $('btnHeaderVoiceState');
+      // Never leave the coach dead silent: speak via device backup voice while Gemini is paused/failing!
+      const backupSpoken = VC?.speakBackupVoice?.(alertText || $('coachText').textContent);
       if (pill) {
         pill.classList.add('error');
         const waitSec = VC?.getQuotaWaitSec?.() || 0;
         const isQuota = err?.isCooldown || err?.status === 429;
         const isKeyErr = err?.status === 401 || err?.status === 403;
-        $('headerVoiceLabel').textContent = isQuota
-          ? (waitSec > 0 ? `Quota ${waitSec}s` : 'Quota hit')
-          : isKeyErr ? 'Key error' : 'Voice err';
+        $('headerVoiceLabel').textContent = backupSpoken
+          ? (isQuota && waitSec > 0 ? `Backup (${waitSec}s)` : 'Backup voice')
+          : (isQuota ? (waitSec > 0 ? `Quota ${waitSec}s` : 'Quota hit') : isKeyErr ? 'Key error' : 'Voice err');
       }
       // If a beginner asks a question while voice/quota is paused, STILL teach them instantly from the local engine!
       if (!isAuto && (mode === 'chat' || mode === 'think' || mode === 'opening' || mode === 'explain')) {
@@ -3379,15 +3395,16 @@
           const localAna = await workerCall('analyze', { fen: E.toFen(s), depth: 3, timeBudgetMs: 220 });
           const lesson = buildBestMoveLesson(localAna, '');
           if (lesson) {
-            setCoachCard('Coach Idea', lesson.bestPlain, `${lesson.sentence} (Voice paused: ${err.message})`, 'grade-best', false);
+            setCoachCard('Coach Idea', lesson.bestPlain, `${lesson.sentence} (Using backup voice: ${err.message})`, 'grade-best', false);
             setShowLineBar(E.toFen(s), lesson.pv, 'Best Move');
+            VC?.speakBackupVoice?.(lesson.sentence);
             return lesson.sentence;
           }
         } catch (_) {}
       }
       if (!isAuto || now - lastAutoVoiceErrorTs > 12000) {
         lastAutoVoiceErrorTs = now;
-        if (!isAuto) {
+        if (!isAuto && !backupSpoken) {
           setCoachCard('Voice Error', 'Voice coach issue', err.message, 'grade-inacc', true);
         }
       }
@@ -3439,18 +3456,26 @@
       splash.classList.add('leaving');
       setTimeout(() => splash.classList.add('hidden'), 430);
 
-      // Immediately speak preloaded intro or fire fast direct-TTS welcome!
+      // Immediately speak preloaded Gemini voice, or fall back to device voice so user ALWAYS hears Coach!
       if (VC?.hasKey() && VC.getPrefs().autoSpeak) {
         const pre = VC.consumePreloadedIntro();
         if (pre) {
           setCoachCard(personaName, session.evalGameNum ? `Eval Game ${session.evalGameNum}/3` : 'Welcome Back', pre.displayText, 'grade-best');
-          VC.playPreloaded(pre).catch(() => {});
+          VC.playPreloaded(pre).catch(() => VC.speakBackupVoice?.(directWelcome));
         } else {
           setCoachCard(personaName, session.evalGameNum ? `Eval Game ${session.evalGameNum}/3` : 'Welcome Back', directWelcome, 'grade-best');
           VC.speakText(directWelcome).catch((err) => {
-            setCoachCard('Voice Error', 'Could not play voice', err.message, 'grade-inacc', true);
+            const pillEl = $('btnHeaderVoiceState');
+            if (pillEl) {
+              pillEl.classList.add('error');
+              $('headerVoiceLabel').textContent = (err?.isCooldown || err?.status === 429) ? 'Backup voice' : 'Key error';
+            }
+            VC.speakBackupVoice?.(directWelcome);
           });
         }
+      } else if (VC?.speakBackupVoice) {
+        setCoachCard(personaName, session.evalGameNum ? `Eval Game ${session.evalGameNum}/3` : 'Welcome', directWelcome, 'grade-best');
+        VC.speakBackupVoice(directWelcome);
       }
     };
 
