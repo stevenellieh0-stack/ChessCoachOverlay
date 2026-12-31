@@ -905,7 +905,9 @@
     return { bestSan, bestPlain, why, sentence, pv: beforeRes.pv || [bestUci] };
   }
 
-  // Proactive BEFORE-YOU-MOVE coach: guides a beginner's thinking BEFORE they touch a piece!
+  let lastBeforeGuideKey = '';
+
+  // Proactive BEFORE-YOU-MOVE coach: real chess-smart thinking guide BEFORE the player touches a piece!
   function buildBeforeMoveGuide(curState, plyCount, lastAiSan = '', threatObj = null) {
     const color = curState.turn;
     const pWord = { q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' };
@@ -913,10 +915,11 @@
     const inCheck = E.isInCheck(curState, color);
 
     if (inCheck) {
+      lastBeforeGuideKey = 'check';
       return {
         badge: '⚠ Check',
         title: 'Save your king first!',
-        text: `Your king is in check${aiTxt ? ` after ${aiTxt}` : ''}. Before anything else: take the attacker, block the line, or step your king to safety.`,
+        text: `Your king is in check${aiTxt ? ` after ${aiTxt}` : ''}. Take the attacker, block the line, or step your king to safety.`,
         cls: 'grade-blunder',
         alert: true,
         urgent: true,
@@ -925,10 +928,11 @@
     }
 
     if (plyCount === 0 && color === 'w') {
+      lastBeforeGuideKey = 'start_w';
       return {
         badge: 'Your Plan',
-        title: 'Before you move: own the center',
-        text: 'Start with a middle pawn — e4 or d4. It fights for the center and opens paths for your queen and bishop right away.',
+        title: 'Own the center first',
+        text: 'Start with a middle pawn — e4 or d4. It fights for the center and opens your queen and bishop right away.',
         cls: 'grade-book',
         alert: false,
         urgent: true,
@@ -941,10 +945,11 @@
       .sort((a, b) => b.severity - a.severity);
     if (hangingYours.length) {
       const h = hangingYours[0];
+      lastBeforeGuideKey = `hang_you_${h.name}`;
       return {
         badge: '⚠ Watch Out',
         title: `Your ${pWord[h.piece] || 'piece'} on ${h.name} is exposed`,
-        text: `Before you move: ${aiTxt ? `after ${aiTxt}, ` : ''}your ${pWord[h.piece] || 'piece'} on ${h.name} is undefended. Save it, defend it, or trade it!`,
+        text: `${aiTxt ? `After ${aiTxt}, ` : ''}your ${pWord[h.piece] || 'piece'} on ${h.name} is undefended. Save it, defend it, or trade it!`,
         cls: 'grade-mistake',
         alert: true,
         urgent: true,
@@ -958,10 +963,11 @@
       .sort((a, b) => b.severity - a.severity);
     if (hangingEnemy.length) {
       const h = hangingEnemy[0];
+      lastBeforeGuideKey = `hang_opp_${h.name}`;
       return {
         badge: '💡 Spot It',
-        title: 'Look for a free capture!',
-        text: `Before you move: check their ${pWord[h.piece] || 'piece'} on ${h.name}. Is it really defended?`,
+        title: 'Free piece check!',
+        text: `Look at their ${pWord[h.piece] || 'piece'} on ${h.name}. Is it really defended?`,
         cls: 'grade-great',
         alert: false,
         urgent: true,
@@ -970,10 +976,11 @@
     }
 
     if (threatObj && threatObj.label) {
+      lastBeforeGuideKey = `threat_${threatObj.label}`;
       return {
-        badge: '💡 Before You Move',
+        badge: '💡 Watch Out',
         title: 'Read the threat first',
-        text: `${aiTxt ? `After ${aiTxt}, ` : ''}watch what they're aiming at: ${humanizeChessText(threatObj.label)}. Scan before you touch a piece.`,
+        text: `${aiTxt ? `After ${aiTxt}, ` : ''}watch what they aim at: ${humanizeChessText(threatObj.label)}. Scan before you move.`,
         cls: 'grade-inacc',
         alert: false,
         urgent: true,
@@ -982,62 +989,106 @@
     }
 
     const moveNum = Math.floor(plyCount / 2) + 1;
-    if (plyCount <= 14) {
-      const homeRank = color === 'w' ? 7 : 0;
-      const sleepingMinors = [];
-      [1, 6, 2, 5].forEach((f) => {
-        const p = curState.board[homeRank * 8 + f];
-        if (p && p.color === color && (p.type === 'n' || p.type === 'b')) {
-          sleepingMinors.push(`${pWord[p.type]} on ${'abcdefgh'[f]}${color === 'w' ? 1 : 8}`);
-        }
-      });
-      const kingHome = color === 'w' ? 60 : 4;
-      const kingOnHome = curState.board[kingHome]?.type === 'k' && curState.board[kingHome]?.color === color;
+    const homeRank = color === 'w' ? 7 : 0;
+    const kingHome = color === 'w' ? 60 : 4;
+    const kingOnHome = curState.board[kingHome]?.type === 'k' && curState.board[kingHome]?.color === color;
 
-      if (moveNum === 1 && color === 'b') {
+    if (plyCount <= 14) {
+      // Real opening logic: notice opponent's move first!
+      const uciSoFar = history.map((h) => h.uci).join(' ');
+      if (uciSoFar === 'e2e4 e7e5' && color === 'w') {
+        lastBeforeGuideKey = 'e4e5';
         return {
-          badge: 'Your Plan',
-          title: 'Fight back in the center',
-          text: `${aiTxt ? `Opponent opened ${aiTxt}. ` : ''}Before you move: challenge the middle right away with your e- or d-pawn, or bring out a knight.`,
+          badge: 'Next Idea',
+          title: 'Attack e5 with your knight',
+          text: 'Great center fight! Now bring out your kingside knight (g1) — it develops a piece AND attacks their e5 pawn.',
           cls: 'grade-book',
           alert: false,
           urgent: true,
           quality: 'plan'
         };
       }
-      if (sleepingMinors.length > 0) {
+      if (uciSoFar === 'e2e4 e7e5 g1f3 b8c6' && color === 'w') {
+        lastBeforeGuideKey = 'italian';
+        return {
+          badge: 'Italian Game',
+          title: 'Aim at their weak f7',
+          text: 'They defended e5. Bring out your light bishop (f1 to c4) to aim straight at their weakest square, f7!',
+          cls: 'grade-book',
+          alert: false,
+          urgent: true,
+          quality: 'plan'
+        };
+      }
+      if (plyCount <= 10 && /^[fgah][36]$/.test(lastAiSan || '')) {
+        lastBeforeGuideKey = `weak_${lastAiSan}`;
+        return {
+          badge: 'Spot It',
+          title: 'They moved a side pawn!',
+          text: `Opponent played ${aiTxt}, which doesn't fight for the center and weakens squares near their king. Keep developing or push in the middle!`,
+          cls: 'grade-great',
+          alert: false,
+          urgent: true,
+          quality: 'plan'
+        };
+      }
+
+      if (moveNum === 1 && color === 'b') {
+        lastBeforeGuideKey = 'start_b';
+        return {
+          badge: 'Your Plan',
+          title: 'Fight back in the center',
+          text: `${aiTxt ? `Opponent opened ${aiTxt}. ` : ''}Challenge the middle right away with your e- or d-pawn, or bring out a knight.`,
+          cls: 'grade-book',
+          alert: false,
+          urgent: true,
+          quality: 'plan'
+        };
+      }
+
+      // Smart priority order: kingside knight -> kingside bishop -> castle -> queenside knight -> queenside bishop
+      const rankNum = color === 'w' ? 1 : 8;
+      const gN = curState.board[homeRank * 8 + 6];
+      const fB = curState.board[homeRank * 8 + 5];
+      const bN = curState.board[homeRank * 8 + 1];
+      const cB = curState.board[homeRank * 8 + 2];
+      const candidates = [];
+      if (gN && gN.color === color && gN.type === 'n') candidates.push({ key: 'gN', title: 'Bring out your kingside knight', text: `Your knight on g${rankNum} is still asleep — developing it also clears the way to castle.` });
+      if (fB && fB.color === color && fB.type === 'b') candidates.push({ key: 'fB', title: 'Develop your kingside bishop', text: `Get your bishop on f${rankNum} into the game so your king can castle safely soon.` });
+      if (kingOnHome && !(gN && gN.color === color && gN.type === 'n') && !(fB && fB.color === color && fB.type === 'b')) {
+        candidates.push({ key: 'castle', title: 'Time to protect your king!', text: 'Your kingside is clear — castling soon hides your king behind pawns and brings your rook out.' });
+      }
+      if (bN && bN.color === color && bN.type === 'n') candidates.push({ key: 'bN', title: 'Wake up your other knight', text: `Develop your knight on b${rankNum} toward the center so both knights work together.` });
+      if (cB && cB.color === color && cB.type === 'b') candidates.push({ key: 'cB', title: 'Free your last minor piece', text: `Look for a safe active diagonal for your bishop on c${rankNum} — then connect your rooks.` });
+
+      const fresh = candidates.find((c) => c.key !== lastBeforeGuideKey) || candidates[0];
+      if (fresh) {
+        lastBeforeGuideKey = fresh.key;
         return {
           badge: 'Before You Move',
-          title: 'Wake up your pieces',
-          text: `${aiTxt ? `Opponent played ${aiTxt}. ` : ''}Before you move: bring out your ${sleepingMinors[0]} toward the center instead of pushing side pawns.`,
+          title: fresh.title,
+          text: `${aiTxt ? `Opponent played ${aiTxt}. ` : ''}${fresh.text}`,
           cls: 'grade-book',
           alert: false,
           urgent: moveNum <= 5,
           quality: 'plan'
         };
       }
-      if (kingOnHome) {
-        return {
-          badge: 'Before You Move',
-          title: 'Protect your king next',
-          text: `${aiTxt ? `Opponent played ${aiTxt}. ` : ''}Your knights and bishops are active — look at castling soon to tuck your king behind pawns.`,
-          cls: 'grade-book',
-          alert: false,
-          urgent: true,
-          quality: 'plan'
-        };
-      }
     }
 
     const tips = [
-      'Before you move: scan Checks, Captures, and Threats in 2 seconds.',
-      'Before you move: ask which of your pieces is doing the least, and improve it.',
-      'Before you move: check if any of your pieces are undefended right now.'
+      { key: 'cct', title: 'Run the 2-second scan', text: 'Check Checks, Captures, and Threats before picking a quiet move.' },
+      { key: 'worst', title: 'Improve your quietest piece', text: 'Find the piece doing the least work right now and bring it into the game.' },
+      { key: 'safe', title: 'Double-check hanging pieces', text: 'Make sure every knight, bishop, rook, and queen has a protector before attacking.' },
+      { key: 'center', title: 'Control the middle', text: 'Pieces in the center attack more squares — stay active and look for weak enemy pawns.' }
     ];
+    const pick = tips.find((t, i) => i === plyCount % tips.length && t.key !== lastBeforeGuideKey)
+      || tips[(plyCount + 1) % tips.length];
+    lastBeforeGuideKey = pick.key;
     return {
       badge: 'Think First',
-      title: aiTxt ? `Opponent played ${aiTxt}` : 'Your turn — scan first',
-      text: tips[plyCount % tips.length],
+      title: pick.title,
+      text: `${aiTxt ? `Opponent played ${aiTxt}. ` : ''}${pick.text}`,
       cls: '',
       alert: false,
       urgent: false,
@@ -1604,14 +1655,14 @@
           const guide = buildBeforeMoveGuide(state, aiPly, aiSan, currentThreat);
 
           if (tab === 'play' && (!playerCommentUrgent || aiCheck) && guide) {
+            setShowLineBar('', []);
             setCoachCard(guide.badge, guide.title, guide.text, guide.cls, guide.alert);
           }
 
           const autoVoice = !!window.VoiceCoach && window.VoiceCoach.getPrefs().autoSpeak !== false;
           if (tab === 'play' && autoVoice && (!playerCommentUrgent || aiCheck)) {
-            const voiceBusy = window.VoiceCoach.isSpeaking() || window.VoiceCoach.getPhase() === 'thinking';
             const shouldSpeakBeforeMove = guide && (guide.urgent || aiCheck || aiCap || aiPly <= 12);
-            if (!voiceBusy && shouldSpeakBeforeMove) {
+            if (shouldSpeakBeforeMove) {
               runVoiceCoach('opponentMove', guide.text, true, '', {
                 lastMoveSan: aiSan,
                 moveQuality: guide.quality

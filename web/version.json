@@ -1,6 +1,6 @@
 {
-  "version": "18.2.0",
-  "build": "v18.2-unstoppable-voice",
-  "updatedAt": "2026-12-31T07:52:00Z",
-  "notes": "ChessCoach Pro v18.2: Raw PCM + Android Blob URL audio fixes, seamless device backup voice fallback when Gemini key is missing or hits 429 quota, and honest top-bar voice pill."
+  "version": "19.0.0",
+  "build": "v19-smart-premove",
+  "updatedAt": "2026-12-31T08:58:00Z",
+  "notes": "ChessCoach Pro v19.0: Real chess-smart pre-move coaching (kingside first, Italian Game, opponent side-pawn weaknesses, zero repeats), no stale Better Move bar mismatch, Android voice safety timer, and cleaner mobile coach header."
 }

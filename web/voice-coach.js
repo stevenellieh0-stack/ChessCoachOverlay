@@ -174,6 +174,10 @@
       } catch (_) {}
     }
     try {
+      if (typeof backupSafetyTimer !== 'undefined' && backupSafetyTimer) {
+        clearTimeout(backupSafetyTimer);
+        backupSafetyTimer = null;
+      }
       if (typeof window !== 'undefined' && window.speechSynthesis) {
         window.speechSynthesis.cancel();
       }
@@ -447,6 +451,7 @@ Live Context:
   }
 
   let lastBlobUrl = null;
+  let backupSafetyTimer = null;
 
   function decodePcm16ToAudioBuffer(ctx, arrayBuf, mime) {
     const rateMatch = String(mime || '').match(/rate=(\d+)/i);
@@ -471,6 +476,10 @@ Live Context:
     try {
       const prefs = getPrefs();
       if (prefs.allowBackupVoice === false) return false;
+      if (backupSafetyTimer) {
+        clearTimeout(backupSafetyTimer);
+        backupSafetyTimer = null;
+      }
       window.speechSynthesis.cancel();
       const utt = new SpeechSynthesisUtterance(clean);
       const voices = window.speechSynthesis.getVoices?.() || [];
@@ -485,11 +494,17 @@ Live Context:
       utt.lang = preferred?.lang || 'en-US';
       utt.rate = wantFemale ? 1.04 : 0.97;
       utt.pitch = wantFemale ? 1.05 : 0.95;
+      const done = () => {
+        if (backupSafetyTimer) { clearTimeout(backupSafetyTimer); backupSafetyTimer = null; }
+        emitState(false, 'idle');
+      };
       utt.onstart = () => emitState(true, 'speaking');
-      utt.onend = () => emitState(false, 'idle');
-      utt.onerror = () => emitState(false, 'idle');
+      utt.onend = done;
+      utt.onerror = done;
       emitState(true, 'speaking');
       window.speechSynthesis.speak(utt);
+      // Hard safety reset in case Android Chrome drops utterance onend event
+      backupSafetyTimer = setTimeout(done, Math.min(16000, Math.max(3500, clean.length * 80)));
       return true;
     } catch (_) {
       emitState(false, 'idle');
