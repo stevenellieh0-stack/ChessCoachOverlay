@@ -2841,7 +2841,7 @@
   let lastDirectorKind = '';
   let previousPlayTab = 'play';
 
-  function launchDirectorSession(forcedLastKind = null) {
+  function launchDirectorSession(forcedLastKind = null, keepVoice = false) {
     window.VoiceCoach?.unlockAudio?.();
     const p = B.load();
     const session = B.pickNextSession(p, forcedLastKind !== null ? forcedLastKind : lastDirectorKind);
@@ -2859,7 +2859,7 @@
       tab = 'play';
       syncNavUi();
       syncTrainSubUi();
-      resetGame({ speakWelcome: true, session });
+      resetGame({ keepVoice, speakWelcome: !keepVoice, session });
     } else if (session.kind === 'mistake' && session.mistake) {
       loadMistakeReplay(session.mistake);
       setCoachCard(getCoachName(), session.title, session.subtitle);
@@ -3499,9 +3499,9 @@
         const waitSec = VC?.getQuotaWaitSec?.() || 0;
         const isQuota = err?.isCooldown || err?.status === 429;
         const isKeyErr = err?.status === 401 || err?.status === 403;
-        $('headerVoiceLabel').textContent = backupSpoken
-          ? (isQuota && waitSec > 0 ? `Backup (${waitSec}s)` : 'Backup voice')
-          : (isQuota ? (waitSec > 0 ? `Quota ${waitSec}s` : 'Quota hit') : isKeyErr ? 'Key error' : 'Voice err');
+        const hasKey = !!VC?.hasKey?.();
+        const reason = !hasKey ? 'No key' : isQuota ? '429 limit' : isKeyErr ? 'Key err' : 'API err';
+        $('headerVoiceLabel').textContent = backupSpoken ? `Phone (${reason})` : reason;
       }
       // If a beginner asks a question while voice/quota is paused, STILL teach them instantly from the local engine!
       if (!isAuto && (mode === 'chat' || mode === 'think' || mode === 'opening' || mode === 'explain')) {
@@ -3582,7 +3582,9 @@
             const pillEl = $('btnHeaderVoiceState');
             if (pillEl) {
               pillEl.classList.add('error');
-              $('headerVoiceLabel').textContent = (err?.isCooldown || err?.status === 429) ? 'Backup voice' : 'Key error';
+              const isQuota = err?.isCooldown || err?.status === 429;
+              const isKeyErr = err?.status === 401 || err?.status === 403;
+              $('headerVoiceLabel').textContent = isQuota ? 'Phone (429)' : isKeyErr ? 'Phone (Key)' : 'Phone voice';
             }
             VC.speakBackupVoice?.(directWelcome);
           });

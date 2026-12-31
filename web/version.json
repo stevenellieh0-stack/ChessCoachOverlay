@@ -1,6 +1,6 @@
 {
-  "version": "21.0.0",
-  "build": "v21-always-voice-teach-arrows",
-  "updatedAt": "2026-12-31T11:58:00Z",
-  "notes": "ChessCoach Pro v21.0: Removes 30s API lockout with instant model rotation, always-on voice fallback using the best natural voice when Gemini hits 429, automatic green teaching arrow on Turn 1 (e4) and on every wrong move, and 1-tap Try Good Move."
+  "version": "22.0.0",
+  "build": "v22-fix-startup-quota-storm",
+  "updatedAt": "2026-12-31T13:26:00Z",
+  "notes": "ChessCoach Pro v22.0: Fixes duplicate startup Gemini voice calls (cuts boot calls by 3x so free-tier quota doesn't instantly drop to phone voice) and displays the exact fallback reason in the voice pill."
 }
