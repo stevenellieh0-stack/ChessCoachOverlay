@@ -1,6 +1,6 @@
 {
-  "version": "19.0.0",
-  "build": "v19-smart-premove",
-  "updatedAt": "2026-12-31T08:58:00Z",
-  "notes": "ChessCoach Pro v19.0: Real chess-smart pre-move coaching (kingside first, Italian Game, opponent side-pawn weaknesses, zero repeats), no stale Better Move bar mismatch, Android voice safety timer, and cleaner mobile coach header."
+  "version": "20.0.0",
+  "build": "v20-real-voice-teacher",
+  "updatedAt": "2026-12-31T11:48:00Z",
+  "notes": "ChessCoach Pro v20.0: Removes robotic phone voice fallback by default and restores real Gemini 4 Hydrogen + Gemini 3.8 TTS explanations so the coach explains WHY clearly like a human."
 }

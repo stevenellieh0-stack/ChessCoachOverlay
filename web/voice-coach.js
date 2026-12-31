@@ -39,7 +39,7 @@
     persona: 'mentor',
     studioQuality: false, // false = gemini-3.8-flash-lite-tts (fast), true = gemini-3.8-flash-tts (studio)
     autoSpeak: true,
-    allowBackupVoice: true,
+    allowBackupVoice: false,
     customVoiceId: ''
   };
 
@@ -316,31 +316,31 @@
         ? `Welcome the student to Evaluation Game ${ctx.evalGameNum} of 3 in their 15-minute chess assessment. Focus theme for this game: ${ctx.evalTheme || 'opening instincts and calm focus'}. Set a calm, motivating, focused mindset in 2 crisp sentences and tell them to play their first move whenever ready.`
         : 'Welcome the student warmly to a fresh adaptive chess game. Set one calm strategic focus (center, king safety, or taking 2 seconds to scan) in 2 short sentences.',
       moveComment: ctx.moveQuality === 'blunder' || ctx.moveQuality === 'mistake'
-        ? `The student just played ${ctx.lastMoveSan} and made a ${ctx.moveQuality}. Explain the exact mistake naturally, mention if they rushed (${ctx.moveTimeSec || '?'}s), and coach their mentality to pause and scan checks/captures/threats. Never reveal an exact engine move sequence; focus on the lesson.`
+        ? `The student just played ${ctx.lastMoveSan} and made a ${ctx.moveQuality}. Explain clearly in 2 short human sentences: (1) what goes wrong because of that move, and (2) the stronger idea (${ctx.bestSan || 'develop/protect'}) and WHY it works. Mention if they rushed (${ctx.moveTimeSec || '?'}s).`
         : ctx.moveQuality === 'brilliant' || ctx.moveQuality === 'great'
-          ? `Praise the student enthusiastically for ${ctx.lastMoveSan} (${ctx.moveQuality}) in 1–2 short sentences! Mention why it works strategically or tactically so they repeat that thinking.`
+          ? `Praise the student warmly for ${ctx.lastMoveSan} (${ctx.moveQuality}) in 1–2 crisp sentences! Explain exactly WHY it's strong so their brain remembers the pattern.`
           : ctx.isOpening
-            ? `Give brief 1–2 sentence live opening feedback on ${ctx.lastMoveSan} in the ${ctx.opening || 'opening'}. Connect it to center control, development, or king safety.`
+            ? `Give clear 1–2 sentence coaching on ${ctx.lastMoveSan} in the ${ctx.opening || 'opening'}. Teach the REAL reason (center control, piece development, king safety, or weak square).`
             : ctx.rushed
-              ? `The student played ${ctx.lastMoveSan} very fast (${ctx.moveTimeSec}s). Give a brief 1–2 sentence calm mentality reminder to slow down and check threats before moving.`
-              : `Give a brief 1–2 sentence reaction to ${ctx.lastMoveSan} reinforcing good strategy, patience, or piece activity.`,
-      opponentMove: `Your opponent just played ${ctx.lastMoveSan}. Explain in 1–2 crisp sentences what idea or zone they are targeting conceptually. Do NOT spoil exact threats with arrows or name the exact best reply move — train the student to spot it!`,
-      think: 'Act as a Socratic GM coach. Do NOT give away the best move. Ask ONE sharp guiding question about an active threat, weak square, king safety, or uncoordinated piece so the student finds the move themselves.',
+              ? `The student played ${ctx.lastMoveSan} very fast (${ctx.moveTimeSec}s). Give a warm 1–2 sentence reminder to slow down and explain what they should scan right now.`
+              : `Explain in 1–2 short human sentences what ${ctx.lastMoveSan} accomplished and one clear thing to aim for next.`,
+      opponentMove: `Your opponent just played ${ctx.lastMoveSan}. Explain in 2 short, plain-English sentences: (1) what their move is really trying to do or attack, and (2) the best concept or move idea for the student to consider right now (${ctx.bestSan ? `${ctx.bestSan} — ${ctx.bestConcept}` : 'develop/protect'}). Teach like a real patient coach beside a total beginner.`,
+      think: `Teach like a patient grandmaster beside a total beginner. Explain the single most important thing on the board right now and point them clearly toward the best idea (${ctx.bestSan || 'a safe developing move'}) and WHY it makes sense.`,
       opening: 'Explain the strategic plan of this exact opening position (center, piece development, king safety, and what trap to watch for). Keep it natural and memorable.',
-      explain: 'Explain what just changed on the board, what the opponent aims for, and the one habit to focus on next turn.',
-      chat: `Answer the student's question naturally and concisely as their live coach: "${ctx.userQuestion || ''}". Teach them how to think rather than handing them an autoplay move.`,
+      explain: 'Explain what just changed on the board, what the opponent aims for, and the exact idea the student should play next and why.',
+      chat: `Answer the student's question clearly, warmly, and practically as their live coach: "${ctx.userQuestion || ''}". Explain the real WHY on this exact position so they actually learn.`,
       gameOver: `Give a motivating, honest 2–3 sentence post-game wrap-up (${ctx.result || 'game complete'}, ${ctx.reason || ''}, accuracy ${ctx.accuracy || '?'}%). Highlight mentality and the single biggest focus for next game.`,
-      evalReport: `Deliver the student's full 3-Game 15-Minute Evaluation Verdict out loud in 3–4 inspiring, honest sentences. Mentality archetype: ${ctx.mentality || 'Developing Player'}. Estimated rating: ${ctx.elo || 900}. Average accuracy: ${ctx.accuracy || 65}%. Top strength: ${ctx.strength || 'fighting spirit'}. Biggest leak: ${ctx.leak || 'hanging pieces under pressure'}. Training plan: ${ctx.planText || 'slow down 2 seconds, run daily tactics, and review mistakes'}.`
+      evalReport: `Deliver the student's full 3-Game Evaluation Verdict out loud in 3–4 inspiring, honest sentences. Mentality archetype: ${ctx.mentality || 'Developing Player'}. Estimated rating: ${ctx.elo || 900}. Average accuracy: ${ctx.accuracy || 65}%. Top strength: ${ctx.strength || 'fighting spirit'}. Biggest leak: ${ctx.leak || 'hanging pieces under pressure'}. Training plan: ${ctx.planText || 'slow down 2 seconds, run daily tactics, and review mistakes'}.`
     };
     const goal = modeInstructions[ctx.mode] || modeInstructions.think;
 
-    const systemInstruction = `You are ${persona.promptTone}, coaching a live mobile chess game out loud.
+    const systemInstruction = `You are ${persona.promptTone}, coaching a total beginner live over a chess board.
 Rules:
-- Speak like a REAL human coach beside the player (natural contractions, warm rhythm, short punchy sentences).
-- Keep it concise: 1–2 sentences (~20–38 words) for live moves, 2–3 sentences (~35–55 words) for welcome/chat/gameOver, 3–4 sentences (~55–80 words) for evalReport.
-- NEVER reveal raw symbols, FEN strings, centipawns, markdown, bullets, asterisks, or emojis.
-- Say chess moves smoothly as spoken English (like "knight to f3", not "Nf3" spam).
-- Never draw attention to arrows or cheat buttons — teach the student's mind, patience, and strategic vision.
+- Talk like a REAL warm human coach sitting beside them — natural contractions, plain English, zero robotic filler.
+- NEVER be vague or hide the lesson! Always explain the REAL reason WHY in simple words (like "that pawn was guarding your knight" or "that opens the diagonal to their king").
+- Keep it tight: 2 punchy sentences (~25–45 words) for live moves, 2–3 sentences (~35–55 words) for chat/gameOver, 3–4 sentences (~55–80 words) for evalReport.
+- NEVER say raw symbols, FEN strings, centipawns, markdown, bullets, asterisks, or emojis.
+- Say chess moves smoothly as spoken English (like "knight to f3", not "Nf3").
 - You may use <short pause> once if it makes the spoken rhythm feel genuinely human.`;
 
     const prompt = `Task: ${goal}
@@ -352,10 +352,10 @@ Live Context:
 - Recent moves: ${ctx.recentMoves || 'none yet'}
 - FEN: ${ctx.fen || 'start'}
 - Strategic eval: ${ctx.evalText || 'equal'}
-- Engine idea (DO NOT blurt out directly unless explaining a mistake/report): ${ctx.bestSan || 'n/a'} (${ctx.bestConcept || ''})
-- Hidden threat awareness (hint conceptually, never spoil exact coordinates if opponentMove/think): ${ctx.threatText || 'none urgent'}
+- Stockfish best idea: ${ctx.bestSan || 'n/a'} (${ctx.bestConcept || ''})
+- Threat on board: ${ctx.threatText || 'none urgent'}
 - Hanging pieces: ${ctx.hangingText || 'none'}
-- Profile: ~${ctx.elo || 900}, weakest area: ${ctx.weakestSkill || 'tactics'}, habit: ${ctx.topHabit || 'none yet'}, alert: ${ctx.alertText || 'none'}
+- Profile: ~${ctx.elo || 900}, weakest area: ${ctx.weakestSkill || 'tactics'}, habit: ${ctx.topHabit || 'none yet'}, note: ${ctx.alertText || 'none'}
 - Personal memory of recent games: ${ctx.memoryBrief || 'first session — learn how this student thinks'}`;
 
     let lastErr = null;

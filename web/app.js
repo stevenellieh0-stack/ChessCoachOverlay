@@ -3388,9 +3388,9 @@
                 ? (alertText || `Game over. Your accuracy was ${extra.accuracy || 65} percent. Stay calm and focus on one lesson next game.`)
                 : (alertText || $('coachText').textContent);
 
-      // Quota-smart: reserve full LLM text calls for user questions & the 3-Game Verdict.
-      // Auto danger pings & crafted 20s post-game reviews use 1 cached TTS call (0 calls on replay!).
-      const useDirectTts = (isAuto && mode !== 'evalReport') || (mode === 'gameOver' && !!alertText);
+      // Use real Gemini 4 Hydrogen coaching on moves, opponent turns, questions & verdict so the coach EXPLAINS WHY!
+      // Reserve 1-call direct TTS for instant welcome & cached 20s post-game summary replay.
+      const useDirectTts = (mode === 'welcome' || mode === 'gameOver') && !!alertText;
 
       const spoken = await VC.generateAndSpeak({
         mode,
@@ -3550,6 +3550,17 @@
   registerServiceWorker();
   syncNavUi();
   renderBoard();
+
+  // One-time v20 migration: turn off robotic phone TTS fallback while preserving API key
+  try {
+    if (!localStorage.getItem('chesscoach_v20_kill_robot')) {
+      localStorage.setItem('chesscoach_v20_kill_robot', '1');
+      if (window.VoiceCoach) {
+        const p = window.VoiceCoach.getPrefs();
+        window.VoiceCoach.savePrefs({ ...p, allowBackupVoice: false });
+      }
+    }
+  } catch (_) {}
 
   // One-time clean reset back to the 3-Game AI Evaluation (preserves Gemini API key!)
   let v15FreshReset = false;
