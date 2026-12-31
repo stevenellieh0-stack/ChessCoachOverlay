@@ -1162,6 +1162,40 @@
     return r * 8 + c;
   }
 
+  function kickAiIfItsTurn() {
+    if (tab !== 'play' || gameEnded || botThinking || settings.playerSide === 'both') return;
+    if (state.turn === settings.playerSide) return;
+    if (!$('evalWelcomeScreen')?.classList.contains('hidden')) return;
+    const epoch = gameEpoch;
+    botThinking = true;
+    setTimeout(async () => {
+      try {
+        const res = await workerCall('adaptiveMove', { fen: E.toFen(state), profile: B.load() });
+        botThinking = false;
+        if (epoch !== gameEpoch || gameEnded || state.turn === settings.playerSide) return;
+        if (res && res.uci) {
+          const mv = E.findMoveByUci(state, res.uci);
+          if (mv) commitMove(mv, true, 0);
+        }
+      } catch (_) {
+        botThinking = false;
+      }
+    }, 260);
+  }
+
+  function onPointerCancel() {
+    window.removeEventListener('pointermove', onPointerMove);
+    window.removeEventListener('pointerup', onPointerUp);
+    window.removeEventListener('pointercancel', onPointerCancel);
+    if (!dragState) return;
+    const ds = dragState;
+    dragState = null;
+    if (ds.ghostEl) ds.ghostEl.remove();
+    const originSq = $('boardGrid')?.querySelector(`[data-idx="${ds.from}"]`);
+    if (originSq) originSq.classList.remove('drag-origin');
+    skipNextSlide = false;
+  }
+
   function onSquarePointerDown(e) {
     const idx = parseInt(e.currentTarget.dataset.idx, 10);
     if (tab === 'train' && trainMode === 'vision') {
@@ -1170,7 +1204,10 @@
     }
     if (botThinking || (tab === 'play' && gameEnded) || activeShowLine) return;
     if (!isLive()) { viewIndex = -1; renderBoard(); return; }
-    if (tab === 'play' && settings.playerSide !== 'both' && state.turn !== settings.playerSide) return;
+    if (tab === 'play' && settings.playerSide !== 'both' && state.turn !== settings.playerSide) {
+      kickAiIfItsTurn();
+      return;
+    }
     if (tab === 'train' && trainMode === 'endgames' && state.turn !== 'w') return;
 
     const piece = state.board[idx];
@@ -1187,6 +1224,7 @@
       renderBoard();
       window.addEventListener('pointermove', onPointerMove);
       window.addEventListener('pointerup', onPointerUp, { once: true });
+      window.addEventListener('pointercancel', onPointerCancel, { once: true });
     } else if (selectedSq >= 0) {
       attemptMove(selectedSq, idx);
     }
@@ -1213,6 +1251,7 @@
 
   function onPointerUp(e) {
     window.removeEventListener('pointermove', onPointerMove);
+    window.removeEventListener('pointercancel', onPointerCancel);
     if (!dragState) return;
     const ds = dragState;
     dragState = null;
@@ -3454,8 +3493,16 @@
   if (v15FreshReset || (!restored && !ev.started && !ev.completed)) {
     tab = 'play';
     trainMode = null;
+    settings.playerSide = 'w';
+    flipped = false;
+    savePersisted();
     syncNavUi();
+    renderBoard();
     $('evalWelcomeScreen').classList.remove('hidden');
+  } else {
+    flipped = tab === 'play' ? settings.playerSide === 'b' : flipped;
+    renderBoard();
+    kickAiIfItsTurn();
   }
 
   // Always launch the cinematic intro animation on fresh open
